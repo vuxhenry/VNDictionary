@@ -1,0 +1,100 @@
+name: Build & Publish OTA Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release tag
+        id: vars
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Java 21 (for Android APK build)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prepare offline redphx/tudien dictionary shards
+        run: npm run prepare:dict -- --latest
+
+      - name: Run automated tests
+        run: npm test
+
+      - name: Build production web bundle
+        env:
+          VITE_GITHUB_REPO: ${{ github.repository }}
+        run: npm run build
+
+      - name: Package Capacitor OTA Web Bundle (.zip)
+        run: |
+          mkdir -p release-artifacts
+          (cd dist && zip -r -9 "../release-artifacts/vndictionary-web-ota-${{ steps.vars.outputs.tag }}.zip" .)
+          cat <<EOF > release-artifacts/ota-manifest.json
+          {
+            "version": "${{ steps.vars.outputs.version }}",
+            "tag": "${{ steps.vars.outputs.tag }}",
+            "bundleUrl": "https://github.com/${{ github.repository }}/releases/download/${{ steps.vars.outputs.tag }}/vndictionary-web-ota-${{ steps.vars.outputs.tag }}.zip",
+            "apkUrl": "https://github.com/${{ github.repository }}/releases/download/${{ steps.vars.outputs.tag }}/vndictionary-android-${{ steps.vars.outputs.tag }}.apk",
+            "publishedAt": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+          }
+          EOF
+
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
+
+      - name: Build Android APK
+        run: |
+          chmod +x android/gradlew
+          (cd android && ./gradlew assembleDebug --no-daemon)
+          cp android/app/build/outputs/apk/debug/app-debug.apk "release-artifacts/vndictionary-android-${{ steps.vars.outputs.tag }}.apk"
+
+      - name: Publish GitHub Release with OTA & APK artifacts
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.vars.outputs.tag }}
+          name: VnDictionary ${{ steps.vars.outputs.tag }}
+          generate_release_notes: true
+          body: |
+            ## Từ Điển Anh - Việt (${{ steps.vars.outputs.tag }})
+
+            - **Cập nhật OTA trực tiếp trong ứng dụng (Android & iOS)**: Ứng dụng tự động phát hiện và tải gói `vndictionary-web-ota-${{ steps.vars.outputs.tag }}.zip` qua `@capgo/capacitor-updater`.
+            - **Cài đặt mới trên Android**: Tải trực tiếp tệp `vndictionary-android-${{ steps.vars.outputs.tag }}.apk` bên dưới.
+            - **Nguồn dữ liệu**: Tích hợp sẵn gói từ điển offline mới nhất từ `redphx/tudien` (>235.000 mục từ) + `Wiktionary tiếng Việt`.
+          files: |
+            release-artifacts/vndictionary-web-ota-${{ steps.vars.outputs.tag }}.zip
+            release-artifacts/vndictionary-android-${{ steps.vars.outputs.tag }}.apk
+            release-artifacts/ota-manifest.json

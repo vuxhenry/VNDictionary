@@ -1,0 +1,16 @@
+{
+  "name": "Từ Điển Anh - Việt (VnDictionary)",
+  "short_name": "VnDict",
+  "description": "Từ điển Anh - Việt offline & online sử dụng redphx/tudien và Wiktionary tiếng Việt",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#2563eb",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

@@ -1,0 +1,297 @@
+import React from 'react';
+import {
+  AlertCircle,
+  ExternalLink,
+  Globe,
+  HardDrive,
+  RefreshCw,
+  Volume2,
+} from 'lucide-react';
+import type { WiktionaryEntry } from '../types/dictionary';
+import { playAudioUrl, speakWord } from '../services/speechService';
+
+interface WiktionaryCardProps {
+  entry: WiktionaryEntry | null;
+  loading: boolean;
+  error: string | null;
+  queryWord: string;
+  notLoadedYet?: boolean;
+  onFetch: (forceRefresh?: boolean) => void;
+  onWordClick: (word: string) => void;
+}
+
+export const WiktionaryCard: React.FC<WiktionaryCardProps> = ({
+  entry,
+  loading,
+  error,
+  queryWord,
+  notLoadedYet,
+  onFetch,
+  onWordClick,
+}) => {
+  return (
+    <section className="ios-glass overflow-hidden rounded-3xl">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-900/6 bg-gradient-to-r from-indigo-500/10 via-white/30 to-transparent px-4 py-3.5 dark:border-white/10 dark:from-indigo-500/14 dark:via-white/3 sm:px-5">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-sm">
+            <Globe className="h-4 w-4" />
+          </div>
+          <div>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+              Wiktionary tiếng Việt
+            </h2>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              vi.wiktionary.org • Từ nguyên, IPA, phát âm chuẩn
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {entry?.fromCache ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+              <HardDrive className="h-3 w-3" /> Đã cache
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-1 text-[11px] font-semibold text-indigo-800 dark:text-indigo-300">
+              <Globe className="h-3 w-3" /> Trực tuyến
+            </span>
+          )}
+
+          {entry && (
+            <button
+              type="button"
+              onClick={() => onFetch(true)}
+              disabled={loading}
+              title="Tải lại từ Wiktionary"
+              className="ios-glass-pill rounded-full p-1.5 text-slate-500 transition hover:text-slate-800 disabled:opacity-40 dark:text-slate-300 dark:hover:text-white"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="p-4 sm:p-5">
+        {loading ? (
+          <div className="animate-pulse space-y-3">
+            <div className="h-5 w-48 rounded-xl bg-slate-900/10 dark:bg-white/10" />
+            <div className="h-4 w-full rounded-lg bg-slate-900/6 dark:bg-white/6" />
+            <div className="h-4 w-4/5 rounded-lg bg-slate-900/6 dark:bg-white/6" />
+          </div>
+        ) : notLoadedYet ? (
+          <div className="flex flex-col items-center justify-center gap-3 py-6 text-center">
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              Chế độ tự động tải Wiktionary đang tắt để tiết kiệm dữ liệu.
+            </p>
+            <button
+              type="button"
+              onClick={() => onFetch(false)}
+              className="ios-tint-btn inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold text-white transition active:scale-95"
+            >
+              <Globe className="h-3.5 w-3.5" />
+              Tra cứu "{queryWord}" trên Wiktionary tiếng Việt
+            </button>
+          </div>
+        ) : error ? (
+          <div className="ios-glass-subtle flex flex-col items-start gap-3 rounded-2xl border-rose-400/40 bg-rose-500/8 p-4 text-sm text-rose-700 dark:text-rose-300">
+            <div className="flex items-center gap-2 font-medium">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onFetch(true)}
+              className="ios-glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300"
+            >
+              <RefreshCw className="h-3 w-3" /> Thử lại
+            </button>
+          </div>
+        ) : !entry ? (
+          <div className="py-5 text-center text-sm text-slate-500 dark:text-slate-400">
+            Chưa có mục từ tiếng Anh cho{' '}
+            <strong className="text-slate-700 dark:text-slate-200">"{queryWord}"</strong> trên{' '}
+            <a
+              href={`https://vi.wiktionary.org/wiki/${encodeURIComponent(queryWord)}`}
+              target="_blank"
+              rel="noreferrer"
+              className="text-indigo-600 underline dark:text-indigo-400"
+            >
+              vi.wiktionary.org
+            </a>
+            .
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {(entry.ipa.length > 0 || entry.audio.length > 0) && (
+              <div className="flex flex-wrap items-center gap-2">
+                {entry.ipa.map((phonetic) => (
+                  <span
+                    key={phonetic}
+                    className="ios-glass-pill rounded-full px-3 py-1 font-mono text-xs text-slate-700 dark:text-slate-200"
+                  >
+                    {phonetic}
+                  </span>
+                ))}
+                {entry.audio.map((a) => (
+                  <button
+                    key={a.fileName}
+                    type="button"
+                    onClick={async () => {
+                      if (a.url) {
+                        const ok = await playAudioUrl(a.url);
+                        if (!ok) speakWord(entry.word);
+                      } else {
+                        speakWord(entry.word);
+                      }
+                    }}
+                    className="ios-glass-pill inline-flex items-center gap-1.5 rounded-full border-indigo-400/40 bg-indigo-500/12 px-3.5 py-1 text-xs font-semibold text-indigo-700 transition hover:scale-[1.02] active:scale-95 dark:text-indigo-300"
+                  >
+                    <Volume2 className="h-3.5 w-3.5" />
+                    {a.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {entry.etymology && (
+              <div className="ios-glass-subtle rounded-2xl border-amber-400/35 bg-amber-400/10 p-4 dark:border-amber-400/20 dark:bg-amber-400/8">
+                <div className="mb-1 text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                  Từ nguyên
+                </div>
+                <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-200">
+                  {entry.etymology}
+                </p>
+              </div>
+            )}
+
+            {entry.posSections.map((pos, pIdx) => (
+              <div key={`${pos.pos}-${pIdx}`} className="space-y-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="inline-flex items-center rounded-full bg-indigo-500/12 px-3 py-1 text-xs font-bold uppercase tracking-wide text-indigo-700 dark:bg-indigo-400/15 dark:text-indigo-300">
+                    {pos.pos}
+                  </span>
+                  <div className="h-px flex-1 bg-slate-900/8 dark:bg-white/10" />
+                </div>
+
+                {pos.headLine && (
+                  <p className="text-xs italic text-slate-500 dark:text-slate-400">
+                    {pos.headLine}
+                  </p>
+                )}
+
+                <ol className="space-y-3">
+                  {pos.senses.map((sense, sIdx) => (
+                    <li key={sIdx} className="space-y-1.5">
+                      <div className="flex items-start gap-2.5">
+                        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-500/12 text-[11px] font-bold text-indigo-700 dark:bg-indigo-400/18 dark:text-indigo-300">
+                          {sIdx + 1}
+                        </span>
+                        <div className="flex-1 leading-relaxed text-slate-800 dark:text-slate-100">
+                          {sense.definition}
+                        </div>
+                      </div>
+
+                      {sense.subSenses.length > 0 && (
+                        <ul className="ml-8 list-disc space-y-1 text-sm text-slate-600 dark:text-slate-300">
+                          {sense.subSenses.map((sub, subIdx) => (
+                            <li key={subIdx}>{sub}</li>
+                          ))}
+                        </ul>
+                      )}
+
+                      {sense.examples.length > 0 && (
+                        <ul className="ml-7 space-y-1 border-l-2 border-indigo-400/40 pl-3 text-sm italic text-slate-600 dark:border-indigo-400/30 dark:text-slate-400">
+                          {sense.examples.map((ex, eIdx) => (
+                            <li key={eIdx}>{ex}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            ))}
+
+            {(entry.synonyms.length > 0 ||
+              entry.antonyms.length > 0 ||
+              entry.derivedTerms.length > 0) && (
+              <div className="ios-glass-subtle space-y-3.5 rounded-2xl p-4">
+                {entry.synonyms.length > 0 && (
+                  <div>
+                    <div className="mb-1.5 text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                      Từ đồng nghĩa
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {entry.synonyms.map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => onWordClick(w)}
+                          className="ios-glass-pill rounded-full px-3 py-1 text-xs font-medium text-emerald-700 transition hover:scale-[1.03] active:scale-95 dark:text-emerald-300"
+                        >
+                          {w}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {entry.antonyms.length > 0 && (
+                  <div>
+                    <div className="mb-1.5 text-xs font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">
+                      Từ trái nghĩa
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {entry.antonyms.map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => onWordClick(w)}
+                          className="ios-glass-pill rounded-full px-3 py-1 text-xs font-medium text-rose-700 transition hover:scale-[1.03] active:scale-95 dark:text-rose-300"
+                        >
+                          {w}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {entry.derivedTerms.length > 0 && (
+                  <div>
+                    <div className="mb-1.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Từ dẫn xuất
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {entry.derivedTerms.map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => onWordClick(w)}
+                          className="ios-glass-pill rounded-full px-3 py-1 text-xs font-medium text-indigo-700 transition hover:scale-[1.03] active:scale-95 dark:text-indigo-300"
+                        >
+                          {w}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-900/6 pt-3 text-[11px] text-slate-500 dark:border-white/10 dark:text-slate-400">
+              <span>Giấy phép CC BY-SA 4.0 • Wiktionary tiếng Việt</span>
+              <a
+                href={entry.pageUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+              >
+                Mở trên vi.wiktionary.org <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+};
