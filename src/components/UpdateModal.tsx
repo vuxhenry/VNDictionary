@@ -72,6 +72,8 @@ const ReleaseBlock: React.FC<{
       await applyCapacitorOtaUpdate({
         url: item.otaBundleAsset.downloadUrl,
         version: item.latestRelease.tagName,
+        checksum: item.otaBundleAsset.sha256,
+        manifestUrl: item.otaManifestAsset?.downloadUrl,
         onProgress: setOtaProgress,
       });
       void triggerHapticSuccess();

@@ -26,6 +26,7 @@ interface RawGitHubRelease {
   assets?: Array<{
     name?: string;
     size?: number;
+    digest?: string;
     browser_download_url?: string;
   }>;
 }
@@ -78,6 +79,15 @@ export function compareVersions(current: string, latest: string): number {
   return 0;
 }
 
+/**
+ * Parse GitHub Release asset `digest` (e.g. "sha256:4e8451...") into a clean 64-char hex SHA-256 string.
+ */
+export function parseSha256Digest(digest?: string): string | undefined {
+  if (!digest) return undefined;
+  const cleaned = digest.trim().replace(/^sha256:/i, '').toLowerCase();
+  return /^[0-9a-f]{64}$/.test(cleaned) ? cleaned : undefined;
+}
+
 function mapRelease(raw: RawGitHubRelease): GitHubReleaseInfo {
   const assets: GitHubReleaseAsset[] = (raw.assets || [])
     .filter((a) => a.name && a.browser_download_url)
@@ -85,6 +95,7 @@ function mapRelease(raw: RawGitHubRelease): GitHubReleaseInfo {
       name: a.name!,
       size: a.size || 0,
       downloadUrl: a.browser_download_url!,
+      sha256: parseSha256Digest(a.digest),
     }));
 
   return {
@@ -200,6 +211,12 @@ function pickOtaBundleAsset(
   );
 }
 
+function pickOtaManifestAsset(
+  assets: GitHubReleaseAsset[]
+): GitHubReleaseAsset | undefined {
+  return assets.find((a) => /^ota-manifest\.json$/i.test(a.name));
+}
+
 export async function checkAppReleaseUpdate(
   appRepoInput: string = DEFAULT_GITHUB_APP_REPO
 ): Promise<UpdateCheckItem> {
@@ -234,6 +251,7 @@ export async function checkAppReleaseUpdate(
       latestRelease: release,
       status: cmp > 0 ? 'update-available' : 'up-to-date',
       otaBundleAsset: pickOtaBundleAsset(release.assets),
+      otaManifestAsset: pickOtaManifestAsset(release.assets),
       recommendedAsset: pickRecommendedAsset(release.assets, 'app'),
     };
   } catch (err) {

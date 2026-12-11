@@ -44,12 +44,32 @@ export function isNativeOtaSupported(): boolean {
   return Capacitor.isNativePlatform();
 }
 
+function normalizeSha256(value?: string): string | undefined {
+  if (!value) return undefined;
+  const clean = value.trim().replace(/^sha256:/i, '').toLowerCase();
+  return /^[0-9a-f]{64}$/.test(clean) ? clean : undefined;
+}
+
+async function fetchChecksumFromManifest(manifestUrl: string): Promise<string | undefined> {
+  try {
+    const res = await fetch(manifestUrl);
+    if (!res.ok) return undefined;
+    const data = (await res.json()) as { checksum?: string; sha256?: string };
+    return normalizeSha256(data.checksum || data.sha256);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * Download a GitHub Release web-ota zip bundle and immediately hot-swap the Capacitor WebView.
+ * Download a GitHub Release web-ota zip bundle with required SHA-256 checksum verification
+ * and immediately hot-swap the Capacitor WebView.
  */
 export async function applyCapacitorOtaUpdate(params: {
   url: string;
   version: string;
+  checksum?: string;
+  manifestUrl?: string;
   onProgress?: (progress: OtaProgress) => void;
 }): Promise<void> {
   if (!Capacitor.isNativePlatform()) {
@@ -60,6 +80,23 @@ export async function applyCapacitorOtaUpdate(params: {
   let listenerHandle: { remove: () => Promise<void> } | null = null;
 
   try {
+    params.onProgress?.({
+      phase: 'downloading',
+      percent: 3,
+      message: `Đang xác minh mã kiểm tra SHA-256 cho v${cleanVersion}...`,
+    });
+
+    let checksum = normalizeSha256(params.checksum);
+    if (!checksum && params.manifestUrl) {
+      checksum = await fetchChecksumFromManifest(params.manifestUrl);
+    }
+
+    if (!checksum) {
+      throw new Error(
+        'Bản phát hành thiếu mã kiểm tra SHA-256 (checksum) nên không thể cài OTA tự động. Vui lòng tải trực tiếp tệp APK bên dưới.'
+      );
+    }
+
     params.onProgress?.({
       phase: 'downloading',
       percent: 5,
@@ -78,6 +115,7 @@ export async function applyCapacitorOtaUpdate(params: {
     const bundle = await CapacitorUpdater.download({
       url: params.url,
       version: cleanVersion,
+      checksum,
     });
 
     params.onProgress?.({

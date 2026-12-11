@@ -164,6 +164,7 @@ export interface GitHubReleaseAsset {
   name: string;
   size: number;
   downloadUrl: string;
+  sha256?: string;
 }
 
 export interface GitHubReleaseInfo {
@@ -182,6 +183,7 @@ export interface UpdateCheckItem {
   latestRelease: GitHubReleaseInfo | null;
   status: 'up-to-date' | 'update-available' | 'unconfigured' | 'error';
   otaBundleAsset?: GitHubReleaseAsset;
+  otaManifestAsset?: GitHubReleaseAsset;
   recommendedAsset?: GitHubReleaseAsset;
   errorMessage?: string;
 }

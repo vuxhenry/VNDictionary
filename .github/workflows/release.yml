@@ -63,10 +63,12 @@ jobs:
         run: |
           mkdir -p release-artifacts
           (cd dist && zip -r -9 "../release-artifacts/vndictionary-web-ota-${{ steps.vars.outputs.tag }}.zip" .)
+          OTA_SHA256=$(sha256sum "release-artifacts/vndictionary-web-ota-${{ steps.vars.outputs.tag }}.zip" | awk '{print $1}')
           cat <<EOF > release-artifacts/ota-manifest.json
           {
             "version": "${{ steps.vars.outputs.version }}",
             "tag": "${{ steps.vars.outputs.tag }}",
+            "checksum": "${OTA_SHA256}",
             "bundleUrl": "https://github.com/${{ github.repository }}/releases/download/${{ steps.vars.outputs.tag }}/vndictionary-web-ota-${{ steps.vars.outputs.tag }}.zip",
             "apkUrl": "https://github.com/${{ github.repository }}/releases/download/${{ steps.vars.outputs.tag }}/vndictionary-android-${{ steps.vars.outputs.tag }}-release.apk",
             "publishedAt": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
