@@ -112,9 +112,19 @@ export const SearchBar: React.FC<SearchBarProps> = ({
       return;
     }
 
+    // Dismiss soft keyboard first so Android voice dialog opens cleanly
+    inputRef?.current?.blur();
+    void hideKeyboard();
+
     const lang = direction === 'vi-en' ? 'vi-VN' : preferredAccent;
     setIsListening(true);
     const stop = startVoiceSearch(lang, {
+      onStart: () => {
+        setIsListening(true);
+      },
+      onInterim: (interim) => {
+        onQueryChange(interim);
+      },
       onResult: (transcript) => {
         onQueryChange(transcript);
         setIsOpen(true);
@@ -123,6 +133,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
         }
       },
       onError: (msg) => {
+        setIsListening(false);
         onNotify?.(msg);
       },
       onEnd: () => {
@@ -185,7 +196,11 @@ export const SearchBar: React.FC<SearchBarProps> = ({
             }}
             onKeyDown={handleKeyDown}
             placeholder={
-              direction === 'vi-en'
+              isListening
+                ? direction === 'vi-en'
+                  ? 'Đang nghe... hãy nói tiếng Việt'
+                  : 'Đang nghe... hãy nói từ tiếng Anh'
+                : direction === 'vi-en'
                 ? 'Tra Việt → Anh... (vd: quả táo, kiên cường)'
                 : 'Tra từ tiếng Anh... (vd: apple)'
             }
@@ -196,10 +211,10 @@ export const SearchBar: React.FC<SearchBarProps> = ({
             aria-label={direction === 'vi-en' ? 'Tra từ tiếng Việt sang Anh' : 'Tra từ tiếng Anh'}
             className={`ios-glass-input w-full rounded-full py-2.5 pl-10 text-base text-slate-900 placeholder-slate-500/80 transition duration-200 focus:outline-none sm:text-sm dark:text-slate-100 dark:placeholder-slate-400/80 ${
               voiceSupported ? 'pr-36' : 'pr-28'
-            }`}
+            } ${isListening ? 'ring-2 ring-rose-500/60' : ''}`}
           />
 
-          <div className="absolute right-1.5 flex items-center gap-0.5 select-none">
+          <div className="absolute right-1.5 z-10 flex items-center gap-0.5 select-none">
             {query && (
               <button
                 type="button"

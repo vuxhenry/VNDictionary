@@ -1,11 +1,23 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { SpeechRateOption, WiktionaryAudio } from '../types/dictionary';
 
 /**
  * Pronunciation, Text-to-Speech & Voice Search service supporting:
  * 1. Direct Wikimedia Commons audio URLs from Wiktionary (prioritized when matching preferred accent)
  * 2. Web Speech API (en-US / en-GB) with adjustable speed (normal / slow) & voiceschanged preloading
- * 3. Web Speech Recognition API for hands-free voice dictionary search
+ * 3. Native Android RecognizerIntent plugin (NativeSpeech) + Web Speech Recognition API for voice search
  */
+
+interface NativeSpeechPlugin {
+  isAvailable(): Promise<{ available: boolean }>;
+  listen(options: { lang?: string; prompt?: string }): Promise<{
+    text?: string;
+    matches?: string[];
+    cancelled?: boolean;
+  }>;
+}
+
+const NativeSpeech = registerPlugin<NativeSpeechPlugin>('NativeSpeech');
 
 let currentAudio: HTMLAudioElement | null = null;
 let cachedVoices: SpeechSynthesisVoice[] = [];
@@ -174,15 +186,27 @@ export function isSpeechSupported(): boolean {
   return typeof window !== 'undefined' && 'speechSynthesis' in window;
 }
 
+interface SpeechRecognitionResultLike {
+  isFinal?: boolean;
+  0?: { transcript?: string };
+}
+
+interface SpeechRecognitionEventLike {
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
+
 interface SpeechRecognitionLike {
   lang: string;
+  continuous?: boolean;
   interimResults: boolean;
   maxAlternatives: number;
-  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onstart?: (() => void) | null;
+  onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
   onerror: ((ev: { error?: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
   stop: () => void;
+  abort?: () => void;
 }
 
 function getSpeechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
@@ -194,44 +218,139 @@ function getSpeechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
   return win.SpeechRecognition || win.webkitSpeechRecognition || null;
 }
 
+function cleanTranscript(raw: string): string {
+  return raw.replace(/[.?!,;]+$/g, '').trim();
+}
+
 export function isVoiceSearchSupported(): boolean {
+  if (Capacitor.getPlatform() === 'android') {
+    return true;
+  }
   return getSpeechRecognitionCtor() !== null;
 }
 
 export function startVoiceSearch(
   lang: 'en-US' | 'en-GB' | 'vi-VN',
   callbacks: {
+    onStart?: () => void;
+    onInterim?: (transcript: string) => void;
     onResult: (transcript: string) => void;
     onError?: (message: string) => void;
     onEnd?: () => void;
   }
 ): (() => void) | null {
+  stopSpeaking();
+
+  // 1. Native Android: use NativeSpeech Capacitor plugin (Android RecognizerIntent)
+  if (Capacitor.getPlatform() === 'android') {
+    let cancelled = false;
+    const prompt =
+      lang === 'vi-VN' ? 'Nói từ tiếng Việt cần tra...' : 'Nói từ tiếng Anh cần tra...';
+
+    callbacks.onStart?.();
+    NativeSpeech.listen({ lang, prompt })
+      .then((res) => {
+        if (cancelled) return;
+        if (!res.cancelled && res.text?.trim()) {
+          callbacks.onResult(cleanTranscript(res.text));
+        }
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        const rawMsg = err instanceof Error ? err.message : String(err || '');
+        if (/not implemented|UNIMPLEMENTED/i.test(rawMsg)) {
+          // Older APK before v1.3.2 without NativeSpeechPlugin compiled in:
+          callbacks.onError?.(
+            'Cần cài bản APK v1.3.2 mới để kích hoạt nhận diện giọng nói trên Android.'
+          );
+        } else {
+          callbacks.onError?.(
+            rawMsg || 'Không thể khởi động nhận diện giọng nói trên thiết bị Android này.'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          callbacks.onEnd?.();
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      callbacks.onEnd?.();
+    };
+  }
+
+  // 2. Web / Desktop / Safari: use Web Speech Recognition API
+  if (typeof window !== 'undefined' && window.isSecureContext === false) {
+    callbacks.onError?.('Trình duyệt yêu cầu mở qua HTTPS hoặc localhost để dùng micro.');
+    return null;
+  }
+
   const Ctor = getSpeechRecognitionCtor();
-  if (!Ctor) return null;
+  if (!Ctor) {
+    callbacks.onError?.('Trình duyệt này chưa hỗ trợ tìm kiếm bằng giọng nói (hãy dùng Chrome/Edge).');
+    return null;
+  }
 
   try {
     const recognition = new Ctor();
     recognition.lang = lang;
-    recognition.interimResults = false;
+    recognition.continuous = false;
+    recognition.interimResults = true;
     recognition.maxAlternatives = 1;
 
+    let finalEmitted = false;
+    let latestTranscript = '';
+
+    recognition.onstart = () => {
+      callbacks.onStart?.();
+    };
+
     recognition.onresult = (event) => {
-      const text = event.results?.[0]?.[0]?.transcript?.trim();
-      if (text) {
-        callbacks.onResult(text.replace(/[.?!,]+$/g, '').trim());
+      let combined = '';
+      let hasFinal = false;
+      for (let i = 0; i < event.results.length; i++) {
+        const res = event.results[i];
+        const piece = res?.[0]?.transcript || '';
+        combined += piece;
+        if (res?.isFinal) hasFinal = true;
+      }
+
+      const cleaned = cleanTranscript(combined);
+      if (!cleaned) return;
+      latestTranscript = cleaned;
+
+      if (hasFinal) {
+        finalEmitted = true;
+        callbacks.onResult(cleaned);
+      } else {
+        callbacks.onInterim?.(cleaned);
       }
     };
+
     recognition.onerror = (event) => {
       const err = event.error || 'unknown';
       if (err === 'not-allowed' || err === 'service-not-allowed') {
-        callbacks.onError?.('Vui lòng cấp quyền micro để tìm kiếm bằng giọng nói');
+        callbacks.onError?.('Vui lòng cấp quyền micro cho trình duyệt để tìm kiếm bằng giọng nói.');
       } else if (err === 'no-speech') {
-        callbacks.onError?.('Không nghe thấy giọng nói, hãy thử lại');
+        callbacks.onError?.('Không nghe thấy giọng nói, hãy nói gần micro và thử lại.');
+      } else if (err === 'audio-capture') {
+        callbacks.onError?.('Không tìm thấy micro trên thiết bị này.');
+      } else if (err === 'network') {
+        callbacks.onError?.(
+          'Nhận diện giọng nói trên trình duyệt cần kết nối mạng (hoặc dùng Chrome/Edge).'
+        );
       } else if (err !== 'aborted') {
-        callbacks.onError?.('Không thể nhận diện giọng nói trên thiết bị này');
+        callbacks.onError?.(`Không thể nhận diện giọng nói (${err}).`);
       }
     };
+
     recognition.onend = () => {
+      if (!finalEmitted && latestTranscript) {
+        finalEmitted = true;
+        callbacks.onResult(latestTranscript);
+      }
       callbacks.onEnd?.();
     };
 
@@ -240,11 +359,15 @@ export function startVoiceSearch(
       try {
         recognition.stop();
       } catch {
-        // ignore
+        try {
+          recognition.abort?.();
+        } catch {
+          // ignore
+        }
       }
     };
   } catch {
-    callbacks.onError?.('Không thể khởi động nhận diện giọng nói');
+    callbacks.onError?.('Không thể khởi động nhận diện giọng nói trên trình duyệt này.');
     return null;
   }
 }
