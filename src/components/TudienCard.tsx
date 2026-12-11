@@ -293,10 +293,9 @@ const SubEntryBlock: React.FC<{
         </h3>
         {sub.cefr && (
           <span
-            className={`rounded-full border px-2.5 py-0.5 text-xs font-bold ${
-              CEFR_COLORS[sub.cefr] ||
+            className={`rounded-full border px-2.5 py-0.5 text-xs font-bold ${CEFR_COLORS[sub.cefr] ||
               'border-slate-300/60 bg-slate-500/10 text-slate-700 dark:text-slate-300'
-            }`}
+              }`}
           >
             CEFR {sub.cefr}
           </span>
@@ -399,17 +398,9 @@ export const TudienCard: React.FC<TudienCardProps> = ({
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-900/6 pt-3 text-[11px] text-slate-500 dark:border-white/10 dark:text-slate-400">
               <span>
-                Nguồn:{' '}
-                <a
-                  href="https://github.com/redphx/tudien"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="underline hover:text-slate-800 dark:hover:text-slate-200"
-                >
-                  github.com/redphx/tudien
-                </a>
+                Nguồn: github.com/redphx/tudien
               </span>
-              {entry.sourceAttribution && <span>{entry.sourceAttribution}</span>}
+
             </div>
           </>
         )}

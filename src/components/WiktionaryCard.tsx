@@ -257,79 +257,72 @@ export const WiktionaryCard: React.FC<WiktionaryCardProps> = ({
             {(entry.synonyms.length > 0 ||
               entry.antonyms.length > 0 ||
               entry.derivedTerms.length > 0) && (
-              <div className="ios-glass-subtle space-y-3.5 rounded-2xl p-4">
-                {entry.synonyms.length > 0 && (
-                  <div>
-                    <div className="mb-2 text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-                      Từ đồng nghĩa
+                <div className="ios-glass-subtle space-y-3.5 rounded-2xl p-4">
+                  {entry.synonyms.length > 0 && (
+                    <div>
+                      <div className="mb-2 text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                        Từ đồng nghĩa
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {entry.synonyms.map((w) => (
+                          <button
+                            key={w}
+                            type="button"
+                            onClick={() => onWordClick(w)}
+                            className="ios-glass-pill min-h-9 select-none rounded-full px-3.5 py-1.5 text-xs font-medium text-emerald-700 transition active:scale-95 dark:text-emerald-300"
+                          >
+                            {w}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      {entry.synonyms.map((w) => (
-                        <button
-                          key={w}
-                          type="button"
-                          onClick={() => onWordClick(w)}
-                          className="ios-glass-pill min-h-9 select-none rounded-full px-3.5 py-1.5 text-xs font-medium text-emerald-700 transition active:scale-95 dark:text-emerald-300"
-                        >
-                          {w}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                  )}
 
-                {entry.antonyms.length > 0 && (
-                  <div>
-                    <div className="mb-2 text-xs font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">
-                      Từ trái nghĩa
+                  {entry.antonyms.length > 0 && (
+                    <div>
+                      <div className="mb-2 text-xs font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">
+                        Từ trái nghĩa
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {entry.antonyms.map((w) => (
+                          <button
+                            key={w}
+                            type="button"
+                            onClick={() => onWordClick(w)}
+                            className="ios-glass-pill min-h-9 select-none rounded-full px-3.5 py-1.5 text-xs font-medium text-rose-700 transition active:scale-95 dark:text-rose-300"
+                          >
+                            {w}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      {entry.antonyms.map((w) => (
-                        <button
-                          key={w}
-                          type="button"
-                          onClick={() => onWordClick(w)}
-                          className="ios-glass-pill min-h-9 select-none rounded-full px-3.5 py-1.5 text-xs font-medium text-rose-700 transition active:scale-95 dark:text-rose-300"
-                        >
-                          {w}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                  )}
 
-                {entry.derivedTerms.length > 0 && (
-                  <div>
-                    <div className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      Từ dẫn xuất
+                  {entry.derivedTerms.length > 0 && (
+                    <div>
+                      <div className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Từ dẫn xuất
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {entry.derivedTerms.map((w) => (
+                          <button
+                            key={w}
+                            type="button"
+                            onClick={() => onWordClick(w)}
+                            className="ios-glass-pill min-h-9 select-none rounded-full px-3.5 py-1.5 text-xs font-medium text-indigo-700 transition active:scale-95 dark:text-indigo-300"
+                          >
+                            {w}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      {entry.derivedTerms.map((w) => (
-                        <button
-                          key={w}
-                          type="button"
-                          onClick={() => onWordClick(w)}
-                          className="ios-glass-pill min-h-9 select-none rounded-full px-3.5 py-1.5 text-xs font-medium text-indigo-700 transition active:scale-95 dark:text-indigo-300"
-                        >
-                          {w}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
+                  )}
+                </div>
+              )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-900/6 pt-3 text-[11px] text-slate-500 dark:border-white/10 dark:text-slate-400">
               <span>Giấy phép CC BY-SA 4.0 • Wiktionary tiếng Việt</span>
-              <a
-                href={entry.pageUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex min-h-9 items-center gap-1 font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
-              >
-                Mở trên vi.wiktionary.org <ExternalLink className="h-3 w-3" />
-              </a>
+
             </div>
           </div>
         )}
