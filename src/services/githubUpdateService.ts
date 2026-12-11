@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import {
+  DEFAULT_GITHUB_APP_REPO,
   TUDIEN_GITHUB_REPO,
 } from '../config/appMeta';
 import { getActiveAppVersion } from './otaUpdateService';
@@ -199,9 +200,11 @@ function pickOtaBundleAsset(
   );
 }
 
-export async function checkAppReleaseUpdate(appRepoInput: string): Promise<UpdateCheckItem> {
+export async function checkAppReleaseUpdate(
+  appRepoInput: string = DEFAULT_GITHUB_APP_REPO
+): Promise<UpdateCheckItem> {
   const activeVersion = await getActiveAppVersion();
-  const repo = normalizeGitHubRepo(appRepoInput);
+  const repo = normalizeGitHubRepo(appRepoInput || DEFAULT_GITHUB_APP_REPO);
   if (!repo) {
     return {
       repo: '',
@@ -302,13 +305,12 @@ function saveCachedUpdateReport(report: FullUpdateReport): void {
 }
 
 export async function checkAllGitHubUpdates(params: {
-  appRepo: string;
   currentDictTag: string;
   force?: boolean;
 }): Promise<FullUpdateReport> {
+  const normalizedRepo = normalizeGitHubRepo(DEFAULT_GITHUB_APP_REPO);
   if (!params.force) {
     const cached = loadCachedUpdateReport();
-    const normalizedRepo = normalizeGitHubRepo(params.appRepo);
     if (
       cached &&
       Date.now() - cached.checkedAt < AUTO_CHECK_COOLDOWN_MS &&
@@ -320,7 +322,7 @@ export async function checkAllGitHubUpdates(params: {
   }
 
   const [app, dictionary] = await Promise.all([
-    checkAppReleaseUpdate(params.appRepo),
+    checkAppReleaseUpdate(normalizedRepo),
     checkDictionaryReleaseUpdate(params.currentDictTag),
   ]);
 

@@ -30,7 +30,6 @@ interface UpdateModalProps {
   report: FullUpdateReport | null;
   checking: boolean;
   onCheckNow: () => void;
-  onOpenSettings: () => void;
 }
 
 function formatDate(iso?: string): string {
@@ -52,8 +51,7 @@ const ReleaseBlock: React.FC<{
   icon: React.ReactNode;
   item: UpdateCheckItem | undefined;
   isApp?: boolean;
-  onConfigureRepo?: () => void;
-}> = ({ title, subtitle, icon, item, isApp, onConfigureRepo }) => {
+}> = ({ title, subtitle, icon, item, isApp }) => {
   const [otaProgress, setOtaProgress] = useState<OtaProgress | null>(null);
   const [otaRunning, setOtaRunning] = useState(false);
 
@@ -135,24 +133,6 @@ const ReleaseBlock: React.FC<{
           </span>
         )}
       </div>
-
-      {item.status === 'unconfigured' && (
-        <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
-          <p>
-            Nhập tên kho GitHub (dạng <code className="font-mono">owner/repo</code>) trong mục{' '}
-            <strong>Cài đặt</strong> để ứng dụng tự động kiểm tra và cập nhật OTA.
-          </p>
-          {onConfigureRepo && (
-            <button
-              type="button"
-              onClick={onConfigureRepo}
-              className="ios-glass-pill rounded-full px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300"
-            >
-              Cấu hình kho GitHub ngay
-            </button>
-          )}
-        </div>
-      )}
 
       {item.status === 'error' && item.errorMessage && (
         <p className="text-xs text-rose-600 dark:text-rose-400">{item.errorMessage}</p>
@@ -263,7 +243,6 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   report,
   checking,
   onCheckNow,
-  onOpenSettings,
 }) => {
   if (!isOpen) return null;
 
@@ -321,14 +300,10 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
             <>
               <ReleaseBlock
                 title="Ứng dụng VnDictionary (OTA)"
-                subtitle={report?.app.repo || 'vuxhenry/VNDictionary'}
+                subtitle="Tự động kiểm tra & cập nhật phiên bản mới"
                 icon={<Github className="h-4 w-4" />}
                 item={report?.app}
                 isApp
-                onConfigureRepo={() => {
-                  onClose();
-                  onOpenSettings();
-                }}
               />
 
               <ReleaseBlock

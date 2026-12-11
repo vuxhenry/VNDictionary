@@ -86,7 +86,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
           autoCapitalize="none"
           spellCheck={false}
           aria-label="Tra từ tiếng Anh"
-          className="ios-glass-input w-full rounded-full py-2.5 pl-10 pr-22 text-sm text-slate-900 placeholder-slate-500/80 transition duration-200 focus:outline-none dark:text-slate-100 dark:placeholder-slate-400/80"
+          className="ios-glass-input w-full rounded-full py-2.5 pl-10 pr-28 text-sm text-slate-900 placeholder-slate-500/80 transition duration-200 focus:outline-none dark:text-slate-100 dark:placeholder-slate-400/80"
         />
 
         <div className="absolute right-1.5 flex items-center gap-1">
@@ -108,7 +108,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
             type="submit"
             className="ios-tint-btn rounded-full px-3.5 py-1.5 text-xs font-semibold text-white transition active:scale-95"
           >
-            Tra
+            Tra từ
           </button>
         </div>
       </form>

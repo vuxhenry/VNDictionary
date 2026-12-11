@@ -1,5 +1,4 @@
 import type { AppSettings, HistoryItem, SavedWord } from '../types/dictionary';
-import { DEFAULT_GITHUB_APP_REPO } from '../config/appMeta';
 
 const BOOKMARKS_KEY = 'vndict_bookmarks_v1';
 const HISTORY_KEY = 'vndict_history_v1';
@@ -13,7 +12,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultSource: 'both',
   autoFetchWiktionary: true,
   preferredAccent: 'en-US',
-  githubAppRepo: DEFAULT_GITHUB_APP_REPO,
   autoCheckUpdates: true,
 };
 
@@ -59,7 +57,6 @@ export function loadSettings(): AppSettings {
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
-      githubAppRepo: parsed.githubAppRepo?.trim() || DEFAULT_SETTINGS.githubAppRepo,
     };
   } catch {
     return DEFAULT_SETTINGS;

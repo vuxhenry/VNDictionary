@@ -125,7 +125,6 @@ export interface AppSettings {
   defaultSource: DictionarySourceFilter;
   autoFetchWiktionary: boolean;
   preferredAccent: 'en-US' | 'en-GB';
-  githubAppRepo: string;
   autoCheckUpdates: boolean;
 }
 

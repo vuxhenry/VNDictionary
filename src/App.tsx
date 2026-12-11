@@ -175,7 +175,6 @@ export default function App() {
       setCheckingUpdates(true);
       try {
         const report = await checkAllGitHubUpdates({
-          appRepo: settings.githubAppRepo,
           currentDictTag: meta?.releaseTag || 'v20260411',
           force: options?.force,
         });
@@ -185,9 +184,9 @@ export default function App() {
         }
         if (options?.showToast) {
           if (hasPendingUpdate(report)) {
-            notify('Phát hiện bản cập nhật mới trên GitHub!');
+            notify('Phát hiện bản cập nhật mới trên máy chủ!');
           } else if (report.app.status === 'error' || report.dictionary.status === 'error') {
-            notify('Không thể kết nối GitHub để kiểm tra cập nhật');
+            notify('Không thể kết nối máy chủ để kiểm tra cập nhật');
           } else {
             notify('Bạn đang sử dụng phiên bản mới nhất');
           }
@@ -196,7 +195,7 @@ export default function App() {
         setCheckingUpdates(false);
       }
     },
-    [settings.githubAppRepo, meta?.releaseTag, notify]
+    [meta?.releaseTag, notify]
   );
 
   // Auto-check GitHub releases on startup (respects 6h cooldown)
@@ -446,9 +445,8 @@ export default function App() {
 
   const handleCopyWord = useCallback(async () => {
     if (!currentWord) return;
-    const text = `${currentWord}${primaryIpa ? ` ${primaryIpa}` : ''}${
-      primaryShortMeaning ? ` — ${primaryShortMeaning}` : ''
-    }`;
+    const text = `${currentWord}${primaryIpa ? ` ${primaryIpa}` : ''}${primaryShortMeaning ? ` — ${primaryShortMeaning}` : ''
+      }`;
     try {
       await navigator.clipboard.writeText(text);
       notify('Đã sao chép nghĩa từ');
@@ -469,8 +467,8 @@ export default function App() {
     settings.fontSize === 'sm'
       ? 'font-scale-sm'
       : settings.fontSize === 'lg'
-      ? 'font-scale-lg'
-      : 'font-scale-md';
+        ? 'font-scale-lg'
+        : 'font-scale-md';
 
   const updateAvailable = hasPendingUpdate(updateReport);
   const currentUpdateSig = getUpdateSignature(updateReport);
@@ -484,11 +482,11 @@ export default function App() {
     badge?: number;
     dot?: boolean;
   }> = [
-    { id: 'search', label: 'Tra từ', Icon: Search },
-    { id: 'saved', label: 'Đã lưu', Icon: Bookmark, badge: bookmarks.length || undefined },
-    { id: 'history', label: 'Lịch sử', Icon: Clock },
-    { id: 'settings', label: 'Cài đặt', Icon: Settings, dot: updateAvailable },
-  ];
+      { id: 'search', label: 'Tra từ', Icon: Search },
+      { id: 'saved', label: 'Đã lưu', Icon: Bookmark, badge: bookmarks.length || undefined },
+      { id: 'history', label: 'Lịch sử', Icon: Clock },
+      { id: 'settings', label: 'Cài đặt', Icon: Settings, dot: updateAvailable },
+    ];
 
   return (
     <div className="relative min-h-dvh text-slate-900 dark:text-slate-100">
@@ -516,7 +514,7 @@ export default function App() {
                 VnDictionary
               </div>
               <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                Anh - Việt • Liquid Glass
+                Anh - Việt
               </div>
             </div>
           </button>
@@ -531,23 +529,6 @@ export default function App() {
               inputRef={searchInputRef}
             />
           </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setUpdateModalOpen(true);
-              if (!updateReport) {
-                void runGitHubUpdateCheck({ force: true, openModal: true });
-              }
-            }}
-            title="Kiểm tra cập nhật qua GitHub"
-            className="ios-glass-pill relative hidden h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-600 transition hover:scale-105 hover:text-blue-600 active:scale-95 sm:inline-flex dark:text-slate-300 dark:hover:text-blue-400"
-          >
-            <ArrowUpCircle className="h-4.5 w-4.5" />
-            {updateAvailable && (
-              <span className="absolute right-1 top-1 h-2.5 w-2.5 rounded-full bg-blue-500 ring-2 ring-white dark:ring-slate-900" />
-            )}
-          </button>
         </div>
       </header>
 
@@ -564,11 +545,10 @@ export default function App() {
                     key={id}
                     type="button"
                     onClick={() => setActiveTab(id)}
-                    className={`flex w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-sm font-semibold transition ${
-                      active
-                        ? 'ios-tint-btn text-white'
-                        : 'text-slate-700 hover:bg-white/55 dark:text-slate-200 dark:hover:bg-white/10'
-                    }`}
+                    className={`flex w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-sm font-semibold transition ${active
+                      ? 'ios-tint-btn text-white'
+                      : 'text-slate-700 hover:bg-white/55 dark:text-slate-200 dark:hover:bg-white/10'
+                      }`}
                   >
                     <span className="flex items-center gap-2.5">
                       <Icon className="h-4 w-4" />
@@ -576,11 +556,10 @@ export default function App() {
                     </span>
                     {badge !== undefined ? (
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                          active
-                            ? 'bg-white/25 text-white'
-                            : 'bg-slate-900/8 text-slate-600 dark:bg-white/12 dark:text-slate-300'
-                        }`}
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${active
+                          ? 'bg-white/25 text-white'
+                          : 'bg-slate-900/8 text-slate-600 dark:bg-white/12 dark:text-slate-300'
+                          }`}
                       >
                         {badge}
                       </span>
@@ -603,12 +582,11 @@ export default function App() {
                       key={item.word}
                       type="button"
                       onClick={() => handleSelectWord(item.word)}
-                      className={`block w-full truncate rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition ${
-                        currentWord?.toLowerCase() === item.word.toLowerCase() &&
+                      className={`block w-full truncate rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition ${currentWord?.toLowerCase() === item.word.toLowerCase() &&
                         activeTab === 'search'
-                          ? 'bg-blue-500/15 text-blue-700 dark:bg-blue-400/20 dark:text-blue-200'
-                          : 'text-slate-700 hover:bg-white/55 dark:text-slate-300 dark:hover:bg-white/10'
-                      }`}
+                        ? 'bg-blue-500/15 text-blue-700 dark:bg-blue-400/20 dark:text-blue-200'
+                        : 'text-slate-700 hover:bg-white/55 dark:text-slate-300 dark:hover:bg-white/10'
+                        }`}
                     >
                       {item.word}
                     </button>
@@ -630,7 +608,7 @@ export default function App() {
                 </div>
                 <div className="text-xs">
                   <div className="font-bold text-slate-900 dark:text-white">
-                    Có bản cập nhật mới trên GitHub
+                    Có bản cập nhật mới trên máy chủ
                   </div>
                   <div className="text-slate-600 dark:text-slate-300">
                     {updateReport.app.status === 'update-available'
@@ -729,11 +707,10 @@ export default function App() {
                       type="button"
                       onClick={handleToggleBookmark}
                       title={isBookmarked ? 'Bỏ lưu' : 'Lưu vào sổ tay'}
-                      className={`ios-glass-pill rounded-full p-2 transition hover:scale-105 active:scale-95 ${
-                        isBookmarked
-                          ? 'border-amber-400/50 bg-amber-400/20 text-amber-600 dark:text-amber-300'
-                          : 'text-slate-700 dark:text-slate-200'
-                      }`}
+                      className={`ios-glass-pill rounded-full p-2 transition hover:scale-105 active:scale-95 ${isBookmarked
+                        ? 'border-amber-400/50 bg-amber-400/20 text-amber-600 dark:text-amber-300'
+                        : 'text-slate-700 dark:text-slate-200'
+                        }`}
                     >
                       {isBookmarked ? (
                         <BookmarkCheck className="h-4 w-4" />
@@ -784,11 +761,10 @@ export default function App() {
                           void fetchWiktionaryForWord(currentWord, false);
                         }
                       }}
-                      className={`flex-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-                        sourceFilter === tab.id
-                          ? 'ios-segmented-active text-blue-700 dark:text-blue-300'
-                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                      }`}
+                      className={`flex-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${sourceFilter === tab.id
+                        ? 'ios-segmented-active text-blue-700 dark:text-blue-300'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                        }`}
                     >
                       {tab.label}
                     </button>
@@ -891,11 +867,10 @@ export default function App() {
                   setActiveTab(id);
                   void triggerHapticLight();
                 }}
-                className={`relative flex flex-col items-center justify-center gap-0.5 rounded-[22px] py-2 text-[11px] font-semibold transition duration-200 active:scale-95 ${
-                  active
-                    ? 'ios-segmented-active text-blue-600 dark:text-blue-300'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
+                className={`relative flex flex-col items-center justify-center gap-0.5 rounded-[22px] py-2 text-[11px] font-semibold transition duration-200 active:scale-95 ${active
+                  ? 'ios-segmented-active text-blue-600 dark:text-blue-300'
+                  : 'text-slate-600 dark:text-slate-400'
+                  }`}
               >
                 <div className="relative">
                   <Icon className="h-5 w-5" />
@@ -924,7 +899,6 @@ export default function App() {
         onCheckNow={() =>
           void runGitHubUpdateCheck({ force: true, openModal: true, showToast: true })
         }
-        onOpenSettings={() => setActiveTab('settings')}
       />
 
       {/* Floating Frosted Toast */}

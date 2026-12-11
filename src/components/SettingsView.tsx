@@ -3,7 +3,6 @@ import {
   ArrowUpCircle,
   CheckCircle2,
   Database,
-  ExternalLink,
   Github,
   Monitor,
   Moon,
@@ -26,10 +25,7 @@ import {
 } from '../services/wiktionaryService';
 import { getPlatformName } from '../services/capacitorService';
 import { APP_VERSION } from '../config/appMeta';
-import {
-  hasPendingUpdate,
-  normalizeGitHubRepo,
-} from '../services/githubUpdateService';
+import { hasPendingUpdate } from '../services/githubUpdateService';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -53,32 +49,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onNotify,
 }) => {
   const [cacheCount, setCacheCount] = useState(() => getWiktionaryCacheCount());
-  const [repoDraft, setRepoDraft] = useState(settings.githubAppRepo);
 
   const update = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
     onChange({ ...settings, [key]: value });
-  };
-
-  const handleSaveRepo = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = repoDraft.trim();
-    if (!trimmed) {
-      update('githubAppRepo', '');
-      notifySaved('Đã xóa kho GitHub ứng dụng');
-      return;
-    }
-    const normalized = normalizeGitHubRepo(trimmed);
-    if (!normalized) {
-      onNotify('Định dạng không hợp lệ. Vui lòng nhập dạng owner/repo');
-      return;
-    }
-    setRepoDraft(normalized);
-    update('githubAppRepo', normalized);
-    notifySaved(`Đã lưu kho GitHub: ${normalized}`);
-  };
-
-  const notifySaved = (msg: string) => {
-    onNotify(msg);
   };
 
   const updateAvailable = hasPendingUpdate(updateReport);
@@ -88,11 +61,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div>
         <h2 className="text-lg font-bold text-slate-900 dark:text-white">Cài đặt</h2>
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          Giao diện kính mờ iOS, nguồn từ điển và cập nhật qua GitHub
+          Giao diện kính mờ iOS, nguồn từ điển và cập nhật tự động
         </p>
       </div>
 
-      {/* GitHub Update Card */}
+      {/* Automatic App Update Card */}
       <div className="ios-glass space-y-4 rounded-3xl p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
@@ -101,7 +74,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <div>
               <div className="text-sm font-bold text-slate-900 dark:text-white">
-                Cập nhật qua GitHub
+                Cập nhật ứng dụng
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400">
                 Phiên bản ứng dụng: <strong className="font-mono">v{APP_VERSION}</strong>
@@ -145,8 +118,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               )}
               <span className="font-medium text-slate-700 dark:text-slate-200">
                 {updateAvailable
-                  ? 'Phát hiện phiên bản mới trên GitHub — nhấn để cập nhật'
-                  : 'Ứng dụng & dữ liệu redphx/tudien đang ở bản mới nhất'}
+                  ? 'Phát hiện phiên bản mới — nhấn để cập nhật'
+                  : 'Ứng dụng & dữ liệu từ điển đang ở bản mới nhất'}
               </span>
             </div>
             <span className="shrink-0 font-semibold text-blue-600 dark:text-blue-400">
@@ -155,38 +128,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         )}
 
-        {/* Configurable GitHub Repository for App Releases */}
-        <form onSubmit={handleSaveRepo} className="space-y-2">
-          <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Kho GitHub phát hành ứng dụng (owner/repo)
-          </label>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={repoDraft}
-              onChange={(e) => setRepoDraft(e.target.value)}
-              placeholder="vd: username/vn-dictionary"
-              className="ios-glass-input flex-1 rounded-full px-3.5 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none dark:text-slate-100"
-            />
-            <button
-              type="submit"
-              className="ios-glass-pill rounded-full px-4 py-2 text-xs font-semibold text-blue-700 transition hover:scale-[1.02] active:scale-95 dark:text-blue-300"
-            >
-              Lưu
-            </button>
-          </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Ngoài kho <code className="font-mono">redphx/tudien</code> (kiểm tra tự động), bạn có thể gắn kho GitHub của ứng dụng để nhận thông báo & tải file cài đặt (.apk / .ipa / Web) mới nhất.
-          </p>
-        </form>
-
         <label className="flex cursor-pointer items-center justify-between gap-4 pt-1">
           <div>
             <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">
               Tự động kiểm tra cập nhật khi mở ứng dụng
             </div>
             <div className="text-xs text-slate-500 dark:text-slate-400">
-              Kiểm tra định kỳ mỗi 6 giờ qua GitHub Releases API
+              Hệ thống tự động kiểm tra bản phát hành OTA & dữ liệu mới định kỳ
             </div>
           </div>
           <input
@@ -216,11 +164,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 key={id}
                 type="button"
                 onClick={() => update('theme', id)}
-                className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition ${
-                  settings.theme === id
+                className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition ${settings.theme === id
                     ? 'ios-segmented-active text-blue-700 dark:text-blue-300'
                     : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                }`}
+                  }`}
               >
                 <Icon className="h-3.5 w-3.5" />
                 {label}
@@ -245,11 +192,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 key={id}
                 type="button"
                 onClick={() => update('fontSize', id)}
-                className={`rounded-xl py-2 text-xs font-semibold transition ${
-                  settings.fontSize === id
+                className={`rounded-xl py-2 text-xs font-semibold transition ${settings.fontSize === id
                     ? 'ios-segmented-active text-blue-700 dark:text-blue-300'
                     : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                }`}
+                  }`}
               >
                 {label}
               </button>
@@ -276,11 +222,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 key={id}
                 type="button"
                 onClick={() => update('defaultSource', id)}
-                className={`rounded-xl py-2 text-xs font-semibold transition ${
-                  settings.defaultSource === id
+                className={`rounded-xl py-2 text-xs font-semibold transition ${settings.defaultSource === id
                     ? 'ios-segmented-active text-blue-700 dark:text-blue-300'
                     : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                }`}
+                  }`}
               >
                 {label}
               </button>
@@ -296,22 +241,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="button"
               onClick={() => update('preferredAccent', 'en-US')}
-              className={`rounded-xl py-2 text-xs font-semibold transition ${
-                settings.preferredAccent === 'en-US'
+              className={`rounded-xl py-2 text-xs font-semibold transition ${settings.preferredAccent === 'en-US'
                   ? 'ios-segmented-active text-blue-700 dark:text-blue-300'
                   : 'text-slate-600 dark:text-slate-300'
-              }`}
+                }`}
             >
               Tiếng Anh - Mỹ (US)
             </button>
             <button
               type="button"
               onClick={() => update('preferredAccent', 'en-GB')}
-              className={`rounded-xl py-2 text-xs font-semibold transition ${
-                settings.preferredAccent === 'en-GB'
+              className={`rounded-xl py-2 text-xs font-semibold transition ${settings.preferredAccent === 'en-GB'
                   ? 'ios-segmented-active text-blue-700 dark:text-blue-300'
                   : 'text-slate-600 dark:text-slate-300'
-              }`}
+                }`}
             >
               Tiếng Anh - Anh (UK)
             </button>
@@ -370,22 +313,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-900/6 pt-3 dark:border-white/10">
           <div className="flex flex-wrap gap-3 text-xs">
-            <a
-              href="https://github.com/redphx/tudien"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 font-semibold text-blue-600 hover:underline dark:text-blue-400"
-            >
-              redphx/tudien <ExternalLink className="h-3 w-3" />
-            </a>
-            <a
-              href="https://vi.wiktionary.org/wiki/Wiktionary"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
-            >
-              Wiktionary tiếng Việt <ExternalLink className="h-3 w-3" />
-            </a>
+
           </div>
 
           {cacheCount > 0 && (

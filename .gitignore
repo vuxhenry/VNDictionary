@@ -9,6 +9,10 @@ android/.gradle/
 android/app/build/
 android/build/
 android/app/src/main/assets/public/
+android/local.properties
+android/keystore.properties
+*.keystore
+*.jks
 ios/App/Pods/
 ios/App/build/
 ios/App/App/public/
