@@ -173,3 +173,28 @@ export function registerAndroidBackHandler(onBack: () => boolean): () => void {
     listenerPromise.then((handle) => handle.remove()).catch(() => {});
   };
 }
+
+/**
+ * Subscribe to external text-selection lookup intents (Android ACTION_PROCESS_TEXT / ACTION_SEND).
+ */
+export function subscribeExternalWordLookup(onWord: (word: string) => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+
+  const win = window as unknown as { __VNDICT_PENDING_WORD__?: string };
+  if (typeof win.__VNDICT_PENDING_WORD__ === 'string' && win.__VNDICT_PENDING_WORD__.trim()) {
+    const pending = win.__VNDICT_PENDING_WORD__.trim();
+    delete win.__VNDICT_PENDING_WORD__;
+    window.setTimeout(() => onWord(pending), 0);
+  }
+
+  const handler = (event: Event) => {
+    const detail = (event as CustomEvent<string>).detail;
+    if (typeof detail === 'string' && detail.trim()) {
+      delete win.__VNDICT_PENDING_WORD__;
+      onWord(detail.trim());
+    }
+  };
+
+  window.addEventListener('vndict:lookup', handler);
+  return () => window.removeEventListener('vndict:lookup', handler);
+}

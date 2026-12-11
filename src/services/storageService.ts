@@ -12,6 +12,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultSource: 'both',
   autoFetchWiktionary: true,
   preferredAccent: 'en-US',
+  speechRate: 'normal',
   autoCheckUpdates: true,
 };
 

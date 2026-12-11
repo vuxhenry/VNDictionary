@@ -3,14 +3,18 @@ import {
   AlertCircle,
   ChevronDown,
   ChevronUp,
-  ExternalLink,
   Globe,
   HardDrive,
   RefreshCw,
   Volume2,
 } from 'lucide-react';
-import type { WiktionaryEntry, WiktionaryPosSection } from '../types/dictionary';
+import type {
+  SpeechRateOption,
+  WiktionaryEntry,
+  WiktionaryPosSection,
+} from '../types/dictionary';
 import { playAudioUrl, speakWord } from '../services/speechService';
+import { ClickableEnglishText } from './ClickableEnglishText';
 
 interface WiktionaryCardProps {
   entry: WiktionaryEntry | null;
@@ -18,11 +22,18 @@ interface WiktionaryCardProps {
   error: string | null;
   queryWord: string;
   notLoadedYet?: boolean;
+  preferredAccent?: 'en-US' | 'en-GB';
+  speechRate?: SpeechRateOption;
   onFetch: (forceRefresh?: boolean) => void;
   onWordClick: (word: string) => void;
 }
 
-const WiktionaryPosBlock: React.FC<{ pos: WiktionaryPosSection }> = ({ pos }) => {
+const WiktionaryPosBlock: React.FC<{
+  pos: WiktionaryPosSection;
+  preferredAccent: 'en-US' | 'en-GB';
+  speechRate: SpeechRateOption;
+  onWordClick: (word: string) => void;
+}> = ({ pos, preferredAccent, speechRate, onWordClick }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const visible = showAll ? pos.senses : pos.senses.slice(0, 6);
@@ -73,10 +84,26 @@ const WiktionaryPosBlock: React.FC<{ pos: WiktionaryPosSection }> = ({ pos }) =>
                 )}
 
                 {sense.examples.length > 0 && (
-                  <ul className="ml-7 space-y-1 border-l-2 border-indigo-400/40 pl-3 text-sm italic text-slate-600 dark:border-indigo-400/30 dark:text-slate-400">
-                    {sense.examples.map((ex, eIdx) => (
-                      <li key={eIdx}>{ex}</li>
-                    ))}
+                  <ul className="ml-7 space-y-1.5 border-l-2 border-indigo-400/40 pl-3 text-sm dark:border-indigo-400/30">
+                    {sense.examples.map((ex, eIdx) => {
+                      const enPart = ex.split('—')[0].trim();
+                      return (
+                        <li key={eIdx} className="flex items-start gap-1.5 leading-relaxed">
+                          <button
+                            type="button"
+                            onClick={() => speakWord(enPart, preferredAccent, speechRate)}
+                            title="Nghe câu ví dụ"
+                            aria-label="Nghe câu ví dụ"
+                            className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-slate-400 transition hover:bg-indigo-500/15 hover:text-indigo-600 active:scale-90 dark:hover:text-indigo-300"
+                          >
+                            <Volume2 className="h-3.5 w-3.5" />
+                          </button>
+                          <div className="min-w-0 flex-1">
+                            <ClickableEnglishText text={ex} onWordClick={onWordClick} />
+                          </div>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </li>
@@ -112,9 +139,13 @@ export const WiktionaryCard: React.FC<WiktionaryCardProps> = ({
   error,
   queryWord,
   notLoadedYet,
+  preferredAccent = 'en-US',
+  speechRate = 'normal',
   onFetch,
   onWordClick,
 }) => {
+  const audioRate = speechRate === 'slow' ? 0.72 : 1.0;
+
   return (
     <section className="ios-glass overflow-hidden rounded-3xl">
       <div className="flex select-none flex-wrap items-center justify-between gap-2 border-b border-slate-900/6 bg-gradient-to-r from-indigo-500/10 via-white/30 to-transparent px-4 py-3.5 dark:border-white/10 dark:from-indigo-500/14 dark:via-white/3 sm:px-5">
@@ -224,10 +255,10 @@ export const WiktionaryCard: React.FC<WiktionaryCardProps> = ({
                     type="button"
                     onClick={async () => {
                       if (a.url) {
-                        const ok = await playAudioUrl(a.url);
-                        if (!ok) speakWord(entry.word);
+                        const ok = await playAudioUrl(a.url, audioRate);
+                        if (!ok) speakWord(entry.word, preferredAccent, speechRate);
                       } else {
-                        speakWord(entry.word);
+                        speakWord(entry.word, preferredAccent, speechRate);
                       }
                     }}
                     className="ios-glass-pill inline-flex min-h-10 items-center gap-1.5 rounded-full border-indigo-400/40 bg-indigo-500/12 px-3.5 py-1.5 text-xs font-semibold text-indigo-700 transition active:scale-95 dark:text-indigo-300"
@@ -251,78 +282,83 @@ export const WiktionaryCard: React.FC<WiktionaryCardProps> = ({
             )}
 
             {entry.posSections.map((pos, pIdx) => (
-              <WiktionaryPosBlock key={`${pos.pos}-${pIdx}`} pos={pos} />
+              <WiktionaryPosBlock
+                key={`${pos.pos}-${pIdx}`}
+                pos={pos}
+                preferredAccent={preferredAccent}
+                speechRate={speechRate}
+                onWordClick={onWordClick}
+              />
             ))}
 
             {(entry.synonyms.length > 0 ||
               entry.antonyms.length > 0 ||
               entry.derivedTerms.length > 0) && (
-                <div className="ios-glass-subtle space-y-3.5 rounded-2xl p-4">
-                  {entry.synonyms.length > 0 && (
-                    <div>
-                      <div className="mb-2 text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-                        Từ đồng nghĩa
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        {entry.synonyms.map((w) => (
-                          <button
-                            key={w}
-                            type="button"
-                            onClick={() => onWordClick(w)}
-                            className="ios-glass-pill min-h-9 select-none rounded-full px-3.5 py-1.5 text-xs font-medium text-emerald-700 transition active:scale-95 dark:text-emerald-300"
-                          >
-                            {w}
-                          </button>
-                        ))}
-                      </div>
+              <div className="ios-glass-subtle space-y-3.5 rounded-2xl p-4">
+                {entry.synonyms.length > 0 && (
+                  <div>
+                    <div className="mb-2 text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                      Từ đồng nghĩa
                     </div>
-                  )}
+                    <div className="flex flex-wrap gap-2">
+                      {entry.synonyms.map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => onWordClick(w)}
+                          className="ios-glass-pill min-h-9 select-none rounded-full px-3.5 py-1.5 text-xs font-medium text-emerald-700 transition active:scale-95 dark:text-emerald-300"
+                        >
+                          {w}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
-                  {entry.antonyms.length > 0 && (
-                    <div>
-                      <div className="mb-2 text-xs font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">
-                        Từ trái nghĩa
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        {entry.antonyms.map((w) => (
-                          <button
-                            key={w}
-                            type="button"
-                            onClick={() => onWordClick(w)}
-                            className="ios-glass-pill min-h-9 select-none rounded-full px-3.5 py-1.5 text-xs font-medium text-rose-700 transition active:scale-95 dark:text-rose-300"
-                          >
-                            {w}
-                          </button>
-                        ))}
-                      </div>
+                {entry.antonyms.length > 0 && (
+                  <div>
+                    <div className="mb-2 text-xs font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">
+                      Từ trái nghĩa
                     </div>
-                  )}
+                    <div className="flex flex-wrap gap-2">
+                      {entry.antonyms.map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => onWordClick(w)}
+                          className="ios-glass-pill min-h-9 select-none rounded-full px-3.5 py-1.5 text-xs font-medium text-rose-700 transition active:scale-95 dark:text-rose-300"
+                        >
+                          {w}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
-                  {entry.derivedTerms.length > 0 && (
-                    <div>
-                      <div className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        Từ dẫn xuất
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        {entry.derivedTerms.map((w) => (
-                          <button
-                            key={w}
-                            type="button"
-                            onClick={() => onWordClick(w)}
-                            className="ios-glass-pill min-h-9 select-none rounded-full px-3.5 py-1.5 text-xs font-medium text-indigo-700 transition active:scale-95 dark:text-indigo-300"
-                          >
-                            {w}
-                          </button>
-                        ))}
-                      </div>
+                {entry.derivedTerms.length > 0 && (
+                  <div>
+                    <div className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Từ dẫn xuất
                     </div>
-                  )}
-                </div>
-              )}
+                    <div className="flex flex-wrap gap-2">
+                      {entry.derivedTerms.map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => onWordClick(w)}
+                          className="ios-glass-pill min-h-9 select-none rounded-full px-3.5 py-1.5 text-xs font-medium text-indigo-700 transition active:scale-95 dark:text-indigo-300"
+                        >
+                          {w}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-900/6 pt-3 text-[11px] text-slate-500 dark:border-white/10 dark:text-slate-400">
               <span>Giấy phép CC BY-SA 4.0 • Wiktionary tiếng Việt</span>
-
             </div>
           </div>
         )}

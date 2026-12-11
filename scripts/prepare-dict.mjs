@@ -29,9 +29,73 @@ const STARDICT_DIR = path.join(RAW_DIR, 'stardict');
 const OUT_DIR = path.join(ROOT, 'public', 'dict');
 const IDX_OUT_DIR = path.join(OUT_DIR, 'idx');
 const BLOCKS_OUT_DIR = path.join(OUT_DIR, 'blocks');
+const CEFR_OUT_DIR = path.join(OUT_DIR, 'cefr');
+const VI_OUT_DIR = path.join(OUT_DIR, 'vi');
 
 const TARGET_BLOCK_BYTES = 256 * 1024; // ~256 KB uncompressed -> ~35 KB gzipped
 const FORCE_LATEST = process.argv.includes('--latest') || process.argv.includes('--update');
+
+const CEFR_LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+const CEFR_RANK = { A1: 6, A2: 5, B1: 4, B2: 3, C1: 2, C2: 1 };
+
+function stripHtml(html) {
+  return html
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&bull;/g, '•')
+    .replace(/\u200d/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeVi(str) {
+  return str
+    .toLowerCase()
+    .replace(/đ/g, 'd')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractEntrySummary(html) {
+  // Extract headword, CEFR, IPA, and first few Vietnamese definitions cleanly via regex
+  const headMatch = html.match(/<b[^>]*font-size:\s*130%[^>]*>([\s\S]*?)<\/b>/i);
+  const cleanHead = headMatch ? stripHtml(headMatch[1]).replace(/·/g, '').trim() : '';
+
+  const cefrMatch = html.match(/<b>CEFR:<\/b>\s*([A-C][12])/i);
+  const cefr = cefrMatch ? cefrMatch[1].toUpperCase() : '';
+
+  const headerChunk = html.split(/<br\s*\/?>/i)[0] || '';
+  const usMatch = headerChunk.match(/\[US\]<\/b>\s*(\/[^/]+\/)/i);
+  const ukMatch = headerChunk.match(/\[UK\]<\/b>\s*(\/[^/]+\/)/i);
+  const singleIpa = headerChunk.match(/(\/[^/]+\/)/);
+  const ipa = (usMatch?.[1] || ukMatch?.[1] || singleIpa?.[1] || '').replace(/\u200d/g, '');
+
+  const defs = [];
+  const senseRe = /<div[^>]*text-indent:\s*12px[^>]*><b>(\d+)\.(?:&nbsp;|\s)*<\/b>([\s\S]*?)<\/div>/gi;
+  let m;
+  while ((m = senseRe.exec(html)) !== null && defs.length < 5) {
+    const num = Number(m[1]) || defs.length + 1;
+    const defText = stripHtml(m[2]);
+    if (defText) {
+      defs.push({ num, text: defText });
+    }
+  }
+
+  let shortMeaning = defs[0]?.text || '';
+  if (shortMeaning.length > 96) {
+    shortMeaning = shortMeaning.slice(0, 93) + '...';
+  }
+
+  return { cleanHead, cefr, ipa, shortMeaning, defs };
+}
 
 async function resolveLatestRelease() {
   try {
@@ -149,6 +213,8 @@ async function main() {
   fs.rmSync(OUT_DIR, { recursive: true, force: true });
   fs.mkdirSync(IDX_OUT_DIR, { recursive: true });
   fs.mkdirSync(BLOCKS_OUT_DIR, { recursive: true });
+  fs.mkdirSync(CEFR_OUT_DIR, { recursive: true });
+  fs.mkdirSync(VI_OUT_DIR, { recursive: true });
 
   // Step 1: Parse .idx entries
   const rawEntries = [];
@@ -204,12 +270,18 @@ async function main() {
     currentBlockSize = 0;
   }
 
-  const buckets = new Map(); // bucket -> array of { w, b, o, l }
+  const buckets = new Map(); // bucket -> array of [w, b, o, l]
+  const cefrBuckets = new Map(CEFR_LEVELS.map((lvl) => [lvl, []]));
+  const cefrSeen = new Set();
+  // Reverse Vi -> En index: viNorm -> { display: string, candidates: Map<enWord, score> }
+  const viReverseMap = new Map();
 
   for (const e of entries) {
     const spanKey = `${e.offset}:${e.size}`;
     let loc = spanMap.get(spanKey);
+    let isNewSpan = false;
     if (!loc) {
+      isNewSpan = true;
       if (currentBlockSize > 0 && currentBlockSize + e.size > TARGET_BLOCK_BYTES) {
         flushBlock();
       }
@@ -218,6 +290,62 @@ async function main() {
       spanMap.set(spanKey, loc);
       currentBlockChunks.push(slice);
       currentBlockSize += e.size;
+    }
+
+    // Extract CEFR list + Vietnamese reverse index once per unique definition span
+    if (isNewSpan) {
+      const html = dictBuf.subarray(e.offset, e.offset + e.size).toString('utf8');
+      const summary = extractEntrySummary(html);
+      const canonicalWord =
+        summary.cleanHead && summary.cleanHead.length <= 45 ? summary.cleanHead : e.word;
+      const canonicalLower = canonicalWord.toLowerCase();
+
+      if (summary.cefr && CEFR_RANK[summary.cefr] && !cefrSeen.has(canonicalLower)) {
+        cefrSeen.add(canonicalLower);
+        cefrBuckets.get(summary.cefr).push({
+          w: canonicalWord,
+          i: summary.ipa,
+          m: summary.shortMeaning,
+        });
+      }
+
+      // Build reverse Vietnamese -> English index (skip very long technical phrases to keep index compact & accurate)
+      if (canonicalWord.length >= 2 && canonicalWord.length <= 32 && summary.defs.length > 0) {
+        const cefrScore = CEFR_RANK[summary.cefr] || 0;
+        const singleWordBonus = canonicalWord.includes(' ') ? 0 : 3;
+        for (const d of summary.defs) {
+          // Remove parenthetical domain labels like "(kỹ thuật)", "(nghĩa bóng)"
+          const cleanedDef = d.text.replace(/\([^)]*\)/g, ' ').replace(/\[[^\]]*\]/g, ' ');
+          const rawPhrases = cleanedDef.split(/[;,]/);
+          for (const rawPhrase of rawPhrases) {
+            const display = rawPhrase.replace(/\s+/g, ' ').trim();
+            if (display.length < 2 || display.length > 42) continue;
+            const wordsInPhrase = display.split(/\s+/);
+            if (wordsInPhrase.length > 5) continue;
+
+            const norm = normalizeVi(display);
+            if (norm.length < 2) continue;
+
+            const score =
+              cefrScore * 12 +
+              singleWordBonus * 4 +
+              Math.max(0, 6 - d.num) * 3 -
+              Math.min(12, Math.floor(canonicalWord.length / 3));
+
+            let rec = viReverseMap.get(norm);
+            if (!rec) {
+              rec = { display, candidates: new Map() };
+              viReverseMap.set(norm, rec);
+            } else if (display.length < rec.display.length && display.length >= 2) {
+              rec.display = display;
+            }
+            const prevScore = rec.candidates.get(canonicalWord) ?? -999;
+            if (score > prevScore) {
+              rec.candidates.set(canonicalWord, score);
+            }
+          }
+        }
+      }
     }
 
     const bucket = getBucket(e.word);
@@ -253,7 +381,53 @@ async function main() {
     bucketCounts[bucket] = items.length;
   }
 
-  const featuredCandidates = [
+  // Step 4: Write CEFR vocabulary shards (public/dict/cefr/<level>.vdb)
+  let totalCefrGzBytes = 0;
+  const cefrCounts = {};
+  for (const lvl of CEFR_LEVELS) {
+    const list = cefrBuckets.get(lvl) || [];
+    list.sort((a, b) => a.w.toLowerCase().localeCompare(b.w.toLowerCase()));
+    const w = list.map((x) => x.w);
+    const i = list.map((x) => x.i);
+    const m = list.map((x) => x.m);
+    const gz = zlib.gzipSync(Buffer.from(JSON.stringify({ w, i, m }), 'utf8'), { level: 9 });
+    fs.writeFileSync(path.join(CEFR_OUT_DIR, `${lvl.toLowerCase()}.vdb`), gz);
+    totalCefrGzBytes += gz.length;
+    cefrCounts[lvl] = list.length;
+  }
+
+  // Step 5: Write Vietnamese -> English reverse index shards (public/dict/vi/<bucket>.vdb)
+  const viBuckets = new Map();
+  for (const [norm, rec] of viReverseMap.entries()) {
+    const ranked = Array.from(rec.candidates.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].length - b[0].length)
+      .slice(0, 6)
+      .map(([word]) => word);
+    if (ranked.length === 0) continue;
+    const ch = norm[0] || '_';
+    const bucket = ch >= 'a' && ch <= 'z' ? ch : '_';
+    let arr = viBuckets.get(bucket);
+    if (!arr) {
+      arr = [];
+      viBuckets.set(bucket, arr);
+    }
+    arr.push([norm, rec.display, ranked]);
+  }
+
+  let totalViGzBytes = 0;
+  let totalViPhrases = 0;
+  for (const [bucket, items] of viBuckets.entries()) {
+    items.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    const k = items.map((x) => x[0]);
+    const v = items.map((x) => x[1]);
+    const e = items.map((x) => x[2]);
+    const gz = zlib.gzipSync(Buffer.from(JSON.stringify({ k, v, e }), 'utf8'), { level: 9 });
+    fs.writeFileSync(path.join(VI_OUT_DIR, `${bucket}.vdb`), gz);
+    totalViGzBytes += gz.length;
+    totalViPhrases += items.length;
+  }
+
+  const baseFeatured = [
     'serendipity',
     'resilience',
     'ubiquitous',
@@ -284,7 +458,25 @@ async function main() {
     'optimize',
     'phenomenon',
     'synthesize',
-  ].filter((w) => existingWordsSet.has(w));
+  ];
+
+  // Expand featuredWords with curated B2/C1 vocabulary up to 240 words for rich Word-of-the-Day & Random exploration
+  const featuredSet = new Set(baseFeatured.filter((w) => existingWordsSet.has(w)));
+  for (const lvl of ['B2', 'C1', 'B1']) {
+    const list = cefrBuckets.get(lvl) || [];
+    const step = Math.max(1, Math.floor(list.length / 80));
+    for (let idx = 0; idx < list.length && featuredSet.size < 240; idx += step) {
+      const candidate = list[idx].w.toLowerCase();
+      if (
+        /^[a-z]{5,14}$/.test(candidate) &&
+        list[idx].m.length >= 4 &&
+        existingWordsSet.has(candidate)
+      ) {
+        featuredSet.add(candidate);
+      }
+    }
+  }
+  const featuredCandidates = Array.from(featuredSet);
 
   const meta = {
     bookname: ifo.bookname || 'Từ điển Anh-Việt tổng hợp (redphx/tudien)',
@@ -296,6 +488,8 @@ async function main() {
     uniqueDefinitions: spanMap.size,
     blockCount: blockId,
     buckets: bucketCounts,
+    cefrCounts,
+    viPhraseCount: totalViPhrases,
     featuredWords: featuredCandidates,
     generatedAt: new Date().toISOString(),
   };
@@ -308,8 +502,10 @@ async function main() {
   console.log(`  - Unique definitions: ${spanMap.size.toLocaleString()}`);
   console.log(`  - Definition blocks:  ${blockId} (${(totalBlocksGzBytes / 1048576).toFixed(2)} MB gzipped)`);
   console.log(`  - Index shards:       ${buckets.size} (${(totalIdxGzBytes / 1048576).toFixed(2)} MB gzipped)`);
+  console.log(`  - CEFR shards:        ${Object.values(cefrCounts).reduce((a, b) => a + b, 0).toLocaleString()} words (${(totalCefrGzBytes / 1048576).toFixed(2)} MB gzipped)`);
+  console.log(`  - Vi->En index:       ${totalViPhrases.toLocaleString()} phrases (${(totalViGzBytes / 1048576).toFixed(2)} MB gzipped)`);
   console.log(
-    `  - Total offline size: ${((totalBlocksGzBytes + totalIdxGzBytes) / 1048576).toFixed(2)} MB`
+    `  - Total offline size: ${((totalBlocksGzBytes + totalIdxGzBytes + totalCefrGzBytes + totalViGzBytes) / 1048576).toFixed(2)} MB`
   );
 }
 

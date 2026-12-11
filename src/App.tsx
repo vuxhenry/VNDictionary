@@ -6,8 +6,11 @@ import {
   Bookmark,
   BookmarkCheck,
   BookOpen,
+  ChevronRight,
   Clock,
   Copy,
+  Gauge,
+  GraduationCap,
   Search,
   Settings,
   Share2,
@@ -21,17 +24,20 @@ import type {
   FullUpdateReport,
   HistoryItem,
   SavedWord,
+  SearchDirection,
   SearchSuggestion,
+  SrsRating,
   TudienEntry,
+  ViEnResult,
   WiktionaryEntry,
 } from './types/dictionary';
-import { tudienEngine } from './services/tudienEngine';
+import { hasVietnameseDiacritics, tudienEngine } from './services/tudienEngine';
 import { extractShortMeaning } from './services/tudienParser';
 import {
   lookupWiktionary,
   searchWiktionarySuggestions,
 } from './services/wiktionaryService';
-import { speakWord, stopSpeaking } from './services/speechService';
+import { speakWordSmart, stopSpeaking } from './services/speechService';
 import {
   loadBookmarks,
   loadHistory,
@@ -41,8 +47,10 @@ import {
   saveSettings,
 } from './services/storageService';
 import {
+  isNativePlatform,
   registerAndroidBackHandler,
   shareWordDefinition,
+  subscribeExternalWordLookup,
   subscribeKeyboardVisibility,
   syncStatusBarTheme,
   triggerHapticLight,
@@ -57,21 +65,34 @@ import {
   loadCachedUpdateReport,
 } from './services/githubUpdateService';
 import { notifyOtaAppReady } from './services/otaUpdateService';
+import { applySrsReview, countDueWords } from './services/srsService';
 import { SearchBar } from './components/SearchBar';
 import { TudienCard } from './components/TudienCard';
 import { WiktionaryCard } from './components/WiktionaryCard';
 import { HomeWelcome } from './components/HomeWelcome';
+import { CefrExplorerView } from './components/CefrExplorerView';
 import { SavedView } from './components/SavedView';
 import { HistoryView } from './components/HistoryView';
 import { SettingsView } from './components/SettingsView';
 import { UpdateModal } from './components/UpdateModal';
 
-type AppTab = 'search' | 'saved' | 'history' | 'settings';
+type AppTab = 'search' | 'cefr' | 'saved' | 'history' | 'settings';
 
 interface ToastState {
   message: string;
   undoLabel?: string;
   onUndo?: () => void;
+}
+
+function readInitialWordFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const w = params.get('w')?.trim();
+    return w || null;
+  } catch {
+    return null;
+  }
 }
 
 export default function App() {
@@ -98,13 +119,16 @@ export default function App() {
     getDismissedUpdateSignature()
   );
 
-  // Search state
-  const [query, setQuery] = useState('');
+  // Search state (supports En -> Vi and Vi -> En)
+  const initialWord = useMemo(() => readInitialWordFromUrl(), []);
+  const [searchDirection, setSearchDirection] = useState<SearchDirection>('en-vi');
+  const [query, setQuery] = useState(initialWord || '');
   const [suggestions, setSuggestions] = useState<SearchSuggestion[]>([]);
+  const [viEnResults, setViEnResults] = useState<ViEnResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
 
   // Active word detail state
-  const [wordStack, setWordStack] = useState<string[]>([]);
+  const [wordStack, setWordStack] = useState<string[]>(() => (initialWord ? [initialWord] : []));
   const currentWord = wordStack[wordStack.length - 1] || null;
   const [sourceFilter, setSourceFilter] = useState<DictionarySourceFilter>(
     () => loadSettings().defaultSource
@@ -112,6 +136,7 @@ export default function App() {
 
   const [tudienEntry, setTudienEntry] = useState<TudienEntry | null>(null);
   const [tudienLoading, setTudienLoading] = useState(false);
+  const [spellingSuggestions, setSpellingSuggestions] = useState<string[]>([]);
 
   const [wiktEntry, setWiktEntry] = useState<WiktionaryEntry | null>(null);
   const [wiktLoading, setWiktLoading] = useState(false);
@@ -122,6 +147,7 @@ export default function App() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const wiktAbortRef = useRef<AbortController | null>(null);
   const edgeSwipeRef = useRef<{ x: number; y: number } | null>(null);
+  const skipNextUrlPushRef = useRef(false);
 
   const notify = useCallback((message: string, undo?: { label: string; onUndo: () => void }) => {
     setToast({
@@ -203,6 +229,14 @@ export default function App() {
     };
   }, []);
 
+  const handleRandomWotd = useCallback(async () => {
+    void triggerHapticLight();
+    const nextWord = await tudienEngine.getRandomWord(wotdWord);
+    setWotdWord(nextWord);
+    const entry = await tudienEngine.lookup(nextWord);
+    setWotdEntry(entry);
+  }, [wotdWord]);
+
   const runGitHubUpdateCheck = useCallback(
     async (options?: { force?: boolean; openModal?: boolean; showToast?: boolean }) => {
       setCheckingUpdates(true);
@@ -277,11 +311,79 @@ export default function App() {
     });
   }, [updateModalOpen, activeTab, wordStack.length]);
 
-  // Live suggestions (instant offline Tudien + debounced online Wiktionary)
+  const handleSelectWord = useCallback((word: string) => {
+    const cleaned = word.trim();
+    if (!cleaned) return;
+    setActiveTab('search');
+    setSearchDirection('en-vi');
+    setQuery(cleaned);
+    setWordStack((prev) => {
+      const last = prev[prev.length - 1];
+      if (last && last.toLowerCase() === cleaned.toLowerCase()) return prev;
+      return [...prev.slice(-19), cleaned];
+    });
+    void triggerHapticLight();
+  }, []);
+
+  // Subscribe to Android ACTION_PROCESS_TEXT / ACTION_SEND external lookup intents
+  useEffect(() => {
+    return subscribeExternalWordLookup((word) => {
+      handleSelectWord(word);
+    });
+  }, [handleSelectWord]);
+
+  // Sync URL query (?w=<word>) on Web for shareable deep links & browser Back/Forward
+  useEffect(() => {
+    if (isNativePlatform() || typeof window === 'undefined') return;
+    if (skipNextUrlPushRef.current) {
+      skipNextUrlPushRef.current = false;
+      return;
+    }
+    try {
+      const url = new URL(window.location.href);
+      const existing = url.searchParams.get('w') || '';
+      const target = currentWord || '';
+      if (existing.toLowerCase() !== target.toLowerCase()) {
+        if (target) {
+          url.searchParams.set('w', target);
+        } else {
+          url.searchParams.delete('w');
+        }
+        window.history.pushState({ word: target }, '', url.toString());
+      }
+    } catch {
+      // ignore if restricted origin
+    }
+  }, [currentWord]);
+
+  useEffect(() => {
+    if (isNativePlatform() || typeof window === 'undefined') return;
+    const onPopState = () => {
+      const w = readInitialWordFromUrl();
+      skipNextUrlPushRef.current = true;
+      if (w) {
+        setActiveTab('search');
+        setQuery(w);
+        setWordStack((prev) => {
+          const idx = prev.findIndex((p) => p.toLowerCase() === w.toLowerCase());
+          if (idx >= 0) return prev.slice(0, idx + 1);
+          return [w];
+        });
+      } else {
+        setWordStack([]);
+        setQuery('');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Live suggestions (supports En->Vi offline + Wiktionary + Vi->En reverse offline)
   useEffect(() => {
     const trimmed = query.trim();
     if (!trimmed) {
       setSuggestions([]);
+      setViEnResults([]);
       setIsSearching(false);
       return;
     }
@@ -290,11 +392,55 @@ export default function App() {
     const abort = new AbortController();
     setIsSearching(true);
 
-    tudienEngine
-      .search(trimmed, 14)
+    if (searchDirection === 'vi-en') {
+      tudienEngine
+        .searchViToEn(trimmed, 16)
+        .then((res) => {
+          if (!cancelled) {
+            setViEnResults(res);
+            setSuggestions([]);
+            setIsSearching(false);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setIsSearching(false);
+        });
+
+      return () => {
+        cancelled = true;
+        abort.abort();
+      };
+    }
+
+    // En -> Vi mode (plus automatic Vi->En fallback when user types Vietnamese diacritics)
+    const isViInput = hasVietnameseDiacritics(trimmed);
+
+    const offlinePromise = isViInput
+      ? tudienEngine.searchViToEn(trimmed, 10).then((viRes) => {
+          const mapped: SearchSuggestion[] = [];
+          const seen = new Set<string>();
+          for (const r of viRes) {
+            for (const en of r.englishWords.slice(0, 2)) {
+              const key = en.toLowerCase();
+              if (seen.has(key)) continue;
+              seen.add(key);
+              mapped.push({
+                word: en,
+                source: 'vi-en',
+                exact: r.exact,
+                subtitle: r.viPhrase,
+              });
+            }
+          }
+          return mapped.slice(0, 14);
+        })
+      : tudienEngine.search(trimmed, 14);
+
+    offlinePromise
       .then((offlineResults) => {
         if (!cancelled) {
           setSuggestions(offlineResults);
+          setViEnResults([]);
           setIsSearching(false);
         }
       })
@@ -303,7 +449,7 @@ export default function App() {
       });
 
     const timer = window.setTimeout(() => {
-      if (trimmed.length < 2) return;
+      if (trimmed.length < 2 || isViInput) return;
       searchWiktionarySuggestions(trimmed, 5, abort.signal).then((onlineResults) => {
         if (cancelled || onlineResults.length === 0) return;
         setSuggestions((prev) => {
@@ -325,7 +471,7 @@ export default function App() {
       abort.abort();
       window.clearTimeout(timer);
     };
-  }, [query]);
+  }, [query, searchDirection]);
 
   const fetchWiktionaryForWord = useCallback(
     async (word: string, forceRefresh = false) => {
@@ -362,11 +508,12 @@ export default function App() {
     []
   );
 
-  // Fetch dictionary entries whenever currentWord changes
+  // Effect 1: Fetch offline Tudien entry & record history ONLY when currentWord changes (decoupled from sourceFilter!)
   useEffect(() => {
     stopSpeaking();
     if (!currentWord) {
       setTudienEntry(null);
+      setSpellingSuggestions([]);
       setWiktEntry(null);
       setWiktError(null);
       setWiktRequested(false);
@@ -375,16 +522,22 @@ export default function App() {
 
     let cancelled = false;
     setTudienLoading(true);
+    setSpellingSuggestions([]);
     setWiktEntry(null);
     setWiktError(null);
     setWiktRequested(false);
 
     tudienEngine
       .lookup(currentWord)
-      .then((entry) => {
+      .then(async (entry) => {
         if (cancelled) return;
         setTudienEntry(entry);
         setTudienLoading(false);
+
+        if (!entry) {
+          const fuzzy = await tudienEngine.suggestSpelling(currentWord, 6);
+          if (!cancelled) setSpellingSuggestions(fuzzy);
+        }
 
         const shortMeaning = extractShortMeaning(entry);
         setHistory((prev) => [
@@ -405,34 +558,34 @@ export default function App() {
         }
       });
 
-    if (settings.autoFetchWiktionary || sourceFilter === 'wiktionary') {
-      void fetchWiktionaryForWord(currentWord, false);
-    }
-
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
     return () => {
       cancelled = true;
       wiktAbortRef.current?.abort();
     };
-  }, [currentWord, settings.autoFetchWiktionary, sourceFilter, fetchWiktionaryForWord]);
+  }, [currentWord]);
 
-  const handleSelectWord = useCallback((word: string) => {
-    const cleaned = word.trim();
-    if (!cleaned) return;
-    setActiveTab('search');
-    setQuery(cleaned);
-    setWordStack((prev) => {
-      const last = prev[prev.length - 1];
-      if (last && last.toLowerCase() === cleaned.toLowerCase()) return prev;
-      return [...prev.slice(-19), cleaned];
-    });
-    void triggerHapticLight();
-  }, []);
+  // Effect 2: Auto-fetch Wiktionary when enabled or when switching to Wiktionary tab
+  useEffect(() => {
+    if (!currentWord || wiktRequested) return;
+    if (settings.autoFetchWiktionary || sourceFilter === 'wiktionary') {
+      void fetchWiktionaryForWord(currentWord, false);
+    }
+  }, [currentWord, settings.autoFetchWiktionary, sourceFilter, wiktRequested, fetchWiktionaryForWord]);
 
   const handleGoBack = useCallback(() => {
     setWordStack((prev) => {
       const next = prev.slice(0, -1);
+      setQuery(next[next.length - 1] || '');
+      return next;
+    });
+    void triggerHapticLight();
+  }, []);
+
+  const handleJumpBreadcrumb = useCallback((idx: number) => {
+    setWordStack((prev) => {
+      const next = prev.slice(0, idx + 1);
       setQuery(next[next.length - 1] || '');
       return next;
     });
@@ -483,33 +636,47 @@ export default function App() {
     return wk.length > 110 ? wk.slice(0, 107) + '...' : wk;
   }, [tudienEntry, wiktEntry]);
 
+  const dueReviewCount = useMemo(() => countDueWords(bookmarks), [bookmarks]);
+
+  const handleToggleSaveWord = useCallback(
+    (item: { word: string; ipa?: string; cefr?: string; shortMeaning: string }) => {
+      void triggerHapticLight();
+      setBookmarks((prev) => {
+        const existing = prev.find((b) => b.word.toLowerCase() === item.word.toLowerCase());
+        if (existing) {
+          notify(`Đã bỏ lưu "${existing.word}"`, {
+            label: 'Hoàn tác',
+            onUndo: () =>
+              setBookmarks((curr) => [
+                existing,
+                ...curr.filter((b) => b.word.toLowerCase() !== existing.word.toLowerCase()),
+              ]),
+          });
+          return prev.filter((b) => b.word.toLowerCase() !== item.word.toLowerCase());
+        }
+        const nextItem: SavedWord = {
+          word: item.word,
+          ipa: item.ipa,
+          cefr: item.cefr,
+          shortMeaning: item.shortMeaning,
+          savedAt: Date.now(),
+        };
+        notify(`Đã lưu "${nextItem.word}" vào sổ tay`);
+        return [nextItem, ...prev];
+      });
+    },
+    [notify]
+  );
+
   const handleToggleBookmark = useCallback(() => {
     if (!currentWord) return;
-    void triggerHapticLight();
-    setBookmarks((prev) => {
-      const existing = prev.find((b) => b.word.toLowerCase() === currentWord.toLowerCase());
-      if (existing) {
-        notify(`Đã bỏ lưu "${existing.word}"`, {
-          label: 'Hoàn tác',
-          onUndo: () =>
-            setBookmarks((curr) => [
-              existing,
-              ...curr.filter((b) => b.word.toLowerCase() !== existing.word.toLowerCase()),
-            ]),
-        });
-        return prev.filter((b) => b.word.toLowerCase() !== currentWord.toLowerCase());
-      }
-      const nextItem: SavedWord = {
-        word: tudienEntry?.matchedWord || currentWord,
-        ipa: primaryIpa,
-        cefr: tudienEntry?.entries[0]?.cefr,
-        shortMeaning: primaryShortMeaning,
-        savedAt: Date.now(),
-      };
-      notify(`Đã lưu "${nextItem.word}" vào sổ tay`);
-      return [nextItem, ...prev];
+    handleToggleSaveWord({
+      word: tudienEntry?.matchedWord || currentWord,
+      ipa: primaryIpa,
+      cefr: tudienEntry?.entries[0]?.cefr,
+      shortMeaning: primaryShortMeaning,
     });
-  }, [currentWord, tudienEntry, primaryIpa, primaryShortMeaning, notify]);
+  }, [currentWord, tudienEntry, primaryIpa, primaryShortMeaning, handleToggleSaveWord]);
 
   const handleRemoveBookmark = useCallback(
     (word: string) => {
@@ -528,6 +695,61 @@ export default function App() {
         }
         return prev.filter((b) => b.word.toLowerCase() !== word.toLowerCase());
       });
+    },
+    [notify]
+  );
+
+  const handleReviewWord = useCallback((word: string, rating: SrsRating) => {
+    setBookmarks((prev) =>
+      prev.map((b) =>
+        b.word.toLowerCase() === word.toLowerCase() ? applySrsReview(b, rating) : b
+      )
+    );
+  }, []);
+
+  const handleUpdateWordMeta = useCallback(
+    (word: string, patch: { tags?: string[]; note?: string }) => {
+      setBookmarks((prev) =>
+        prev.map((b) =>
+          b.word.toLowerCase() === word.toLowerCase()
+            ? { ...b, tags: patch.tags, note: patch.note }
+            : b
+        )
+      );
+    },
+    []
+  );
+
+  const handleImportBackup = useCallback(
+    (data: {
+      bookmarks: SavedWord[];
+      history: HistoryItem[];
+      settings?: Partial<AppSettings>;
+    }) => {
+      if (data.bookmarks.length > 0) {
+        setBookmarks((prev) => {
+          const map = new Map(prev.map((b) => [b.word.toLowerCase(), b]));
+          for (const incoming of data.bookmarks) {
+            map.set(incoming.word.toLowerCase(), incoming);
+          }
+          return Array.from(map.values()).sort((a, b) => b.savedAt - a.savedAt);
+        });
+      }
+      if (data.history.length > 0) {
+        setHistory((prev) => {
+          const map = new Map(prev.map((h) => [h.word.toLowerCase(), h]));
+          for (const incoming of data.history) {
+            map.set(incoming.word.toLowerCase(), incoming);
+          }
+          return Array.from(map.values()).sort((a, b) => b.lookedUpAt - a.lookedUpAt);
+        });
+      }
+      if (data.settings) {
+        setSettings((prev) => ({ ...prev, ...data.settings }));
+      }
+      notify(
+        `Đã khôi phục ${data.bookmarks.length} từ đã lưu & ${data.history.length} mục lịch sử`
+      );
     },
     [notify]
   );
@@ -606,6 +828,7 @@ export default function App() {
     dot?: boolean;
   }> = [
     { id: 'search', label: 'Tra từ', Icon: Search },
+    { id: 'cefr', label: 'CEFR', Icon: GraduationCap },
     { id: 'saved', label: 'Đã lưu', Icon: Bookmark, badge: bookmarks.length || undefined },
     { id: 'history', label: 'Lịch sử', Icon: Clock },
     { id: 'settings', label: 'Cài đặt', Icon: Settings, dot: updateAvailable },
@@ -622,7 +845,7 @@ export default function App() {
 
       {/* Top Sticky Frosted Glass Header */}
       <header className="safe-top sticky top-0 z-40 px-3 pt-2.5 sm:px-6 sm:pt-3">
-        <div className="ios-glass-strong mx-auto flex max-w-6xl items-center gap-2.5 rounded-[26px] px-3 py-2 sm:gap-3 sm:px-4">
+        <div className="ios-glass-strong mx-auto flex max-w-6xl items-center gap-2 rounded-[26px] px-2.5 py-2 sm:gap-3 sm:px-4">
           <button
             type="button"
             onClick={() => {
@@ -641,18 +864,23 @@ export default function App() {
                 VnDictionary
               </div>
               <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                Anh - Việt • Liquid Glass
+                Anh ⇄ Việt • Liquid Glass
               </div>
             </div>
           </button>
 
-          <div className="flex-1">
+          <div className="min-w-0 flex-1">
             <SearchBar
               query={query}
+              direction={searchDirection}
+              onDirectionChange={setSearchDirection}
               onQueryChange={setQuery}
               suggestions={suggestions}
+              viEnResults={viEnResults}
               isSearching={isSearching}
+              preferredAccent={settings.preferredAccent}
               onSelectWord={handleSelectWord}
+              onNotify={notify}
               inputRef={searchInputRef}
             />
           </div>
@@ -777,12 +1005,48 @@ export default function App() {
               wotdWord={wotdWord}
               wotdEntry={wotdEntry}
               history={history}
+              dueReviewCount={dueReviewCount}
+              preferredAccent={settings.preferredAccent}
+              speechRate={settings.speechRate}
               onSelectWord={handleSelectWord}
+              onRandomWord={() => void handleRandomWotd()}
+              onOpenCefr={() => setActiveTab('cefr')}
+              onOpenSaved={() => setActiveTab('saved')}
             />
           )}
 
           {activeTab === 'search' && currentWord && (
             <div className="space-y-4">
+              {/* Word Stack Breadcrumb Trail (when navigating linked words) */}
+              {wordStack.length > 1 && (
+                <nav
+                  aria-label="Hành trình tra từ"
+                  className="flex items-center gap-1 overflow-x-auto pb-0.5 text-xs select-none"
+                >
+                  {wordStack.slice(-5).map((w, idx, arr) => {
+                    const realIdx = wordStack.length - arr.length + idx;
+                    const isLast = idx === arr.length - 1;
+                    return (
+                      <React.Fragment key={`${w}-${realIdx}`}>
+                        {idx > 0 && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />}
+                        <button
+                          type="button"
+                          disabled={isLast}
+                          onClick={() => handleJumpBreadcrumb(realIdx)}
+                          className={`shrink-0 rounded-full px-2.5 py-1 font-semibold transition ${
+                            isLast
+                              ? 'bg-blue-500/15 text-blue-700 dark:text-blue-300'
+                              : 'ios-glass-pill text-slate-600 hover:text-blue-600 dark:text-slate-300 dark:hover:text-blue-300'
+                          }`}
+                        >
+                          {w}
+                        </button>
+                      </React.Fragment>
+                    );
+                  })}
+                </nav>
+              )}
+
               {/* Word Action Header (Frosted Glass) */}
               <div className="ios-glass rounded-3xl p-4 sm:p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -811,8 +1075,15 @@ export default function App() {
                   <div className="flex select-none flex-wrap items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => speakWord(currentWord, settings.preferredAccent)}
-                      title="Phát âm"
+                      onClick={() =>
+                        void speakWordSmart(
+                          tudienEntry?.matchedWord || currentWord,
+                          settings.preferredAccent,
+                          wiktEntry?.audio,
+                          settings.speechRate
+                        )
+                      }
+                      title="Phát âm (ưu tiên âm thanh chuẩn Wiktionary)"
                       className="ios-tint-btn inline-flex min-h-11 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold text-white transition active:scale-95"
                     >
                       <Volume2 className="h-4 w-4" />
@@ -822,15 +1093,39 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() =>
-                        speakWord(
-                          currentWord,
-                          settings.preferredAccent === 'en-GB' ? 'en-US' : 'en-GB'
+                        void speakWordSmart(
+                          tudienEntry?.matchedWord || currentWord,
+                          settings.preferredAccent === 'en-GB' ? 'en-US' : 'en-GB',
+                          wiktEntry?.audio,
+                          settings.speechRate
                         )
                       }
                       title="Phát âm giọng còn lại"
                       className="ios-glass-pill flex h-11 min-w-11 items-center justify-center rounded-full px-3 text-xs font-semibold text-slate-700 transition active:scale-95 dark:text-slate-200"
                     >
                       {settings.preferredAccent === 'en-GB' ? 'US' : 'UK'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextRate = settings.speechRate === 'slow' ? 'normal' : 'slow';
+                        setSettings((prev) => ({ ...prev, speechRate: nextRate }));
+                        notify(
+                          nextRate === 'slow'
+                            ? 'Đã bật tốc độ đọc chậm (0.7x)'
+                            : 'Đã chuyển tốc độ đọc chuẩn (1.0x)'
+                        );
+                      }}
+                      title="Chuyển tốc độ phát âm Chuẩn / Chậm 0.7x"
+                      className={`ios-glass-pill inline-flex h-11 items-center gap-1 rounded-full px-3 text-xs font-semibold transition active:scale-95 ${
+                        settings.speechRate === 'slow'
+                          ? 'border-blue-400/50 bg-blue-500/15 text-blue-700 dark:text-blue-300'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      <Gauge className="h-3.5 w-3.5" />
+                      {settings.speechRate === 'slow' ? '0.7x' : '1x'}
                     </button>
 
                     <button
@@ -910,6 +1205,9 @@ export default function App() {
                   entry={tudienEntry}
                   loading={tudienLoading}
                   queryWord={currentWord}
+                  preferredAccent={settings.preferredAccent}
+                  speechRate={settings.speechRate}
+                  spellingSuggestions={spellingSuggestions}
                   onWordClick={handleSelectWord}
                 />
               )}
@@ -921,6 +1219,8 @@ export default function App() {
                   error={wiktError}
                   queryWord={currentWord}
                   notLoadedYet={!wiktRequested}
+                  preferredAccent={settings.preferredAccent}
+                  speechRate={settings.speechRate}
                   onFetch={(force) => void fetchWiktionaryForWord(currentWord, force)}
                   onWordClick={handleSelectWord}
                 />
@@ -928,9 +1228,23 @@ export default function App() {
             </div>
           )}
 
+          {activeTab === 'cefr' && (
+            <CefrExplorerView
+              meta={meta}
+              bookmarks={bookmarks}
+              preferredAccent={settings.preferredAccent}
+              speechRate={settings.speechRate}
+              onSelectWord={handleSelectWord}
+              onToggleSaveWord={handleToggleSaveWord}
+            />
+          )}
+
           {activeTab === 'saved' && (
             <SavedView
               bookmarks={bookmarks}
+              history={history}
+              preferredAccent={settings.preferredAccent}
+              speechRate={settings.speechRate}
               onSelectWord={handleSelectWord}
               onRemoveBookmark={handleRemoveBookmark}
               onToggleMastered={(w) => {
@@ -942,6 +1256,9 @@ export default function App() {
                   )
                 );
               }}
+              onReviewWord={handleReviewWord}
+              onUpdateWordMeta={handleUpdateWordMeta}
+              onNotify={notify}
             />
           )}
 
@@ -958,12 +1275,15 @@ export default function App() {
             <SettingsView
               settings={settings}
               meta={meta}
+              bookmarks={bookmarks}
+              history={history}
               updateReport={updateReport}
               checkingUpdates={checkingUpdates}
               onChange={(next) => {
                 setSettings(next);
                 setSourceFilter(next.defaultSource);
               }}
+              onImportBackup={handleImportBackup}
               onCheckUpdates={() =>
                 void runGitHubUpdateCheck({ force: true, openModal: true, showToast: true })
               }
@@ -989,13 +1309,13 @@ export default function App() {
         </button>
       )}
 
-      {/* Modern iOS Floating Liquid Glass Bottom Dock (hides automatically when keyboard opens) */}
+      {/* Modern iOS Floating Liquid Glass Bottom Dock (5 tabs, hides when keyboard opens) */}
       <nav
-        className={`safe-bottom pointer-events-none fixed bottom-0 left-0 right-0 z-40 px-3 pb-3 transition-all duration-200 lg:hidden ${
+        className={`safe-bottom pointer-events-none fixed bottom-0 left-0 right-0 z-40 px-2.5 pb-3 transition-all duration-200 lg:hidden ${
           isKeyboardOpen ? 'translate-y-24 opacity-0' : 'translate-y-0 opacity-100'
         }`}
       >
-        <div className="ios-glass-strong pointer-events-auto mx-auto grid max-w-md select-none grid-cols-4 gap-1 rounded-[28px] p-1.5">
+        <div className="ios-glass-strong pointer-events-auto mx-auto grid max-w-md select-none grid-cols-5 gap-0.5 rounded-[28px] p-1.5">
           {navItems.map(({ id, label, Icon, badge, dot }) => {
             const active = activeTab === id;
             return (
@@ -1006,7 +1326,7 @@ export default function App() {
                   setActiveTab(id);
                   void triggerHapticLight();
                 }}
-                className={`relative flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-[22px] py-2 text-[11px] font-semibold transition duration-200 active:scale-95 ${
+                className={`relative flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-[22px] py-2 text-[10px] font-semibold transition duration-200 active:scale-95 ${
                   active
                     ? 'ios-segmented-active text-blue-600 dark:text-blue-300'
                     : 'text-slate-600 dark:text-slate-400'

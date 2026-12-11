@@ -6,14 +6,24 @@ import {
   HardDrive,
   Sparkles,
   Volume2,
+  Wand2,
 } from 'lucide-react';
-import type { TudienEntry, TudienSection, TudienSubEntry } from '../types/dictionary';
+import type {
+  SpeechRateOption,
+  TudienEntry,
+  TudienSection,
+  TudienSubEntry,
+} from '../types/dictionary';
 import { speakWord } from '../services/speechService';
+import { ClickableEnglishText } from './ClickableEnglishText';
 
 interface TudienCardProps {
   entry: TudienEntry | null;
   loading: boolean;
   queryWord: string;
+  preferredAccent?: 'en-US' | 'en-GB';
+  speechRate?: SpeechRateOption;
+  spellingSuggestions?: string[];
   onWordClick: (word: string) => void;
 }
 
@@ -28,44 +38,13 @@ const CEFR_COLORS: Record<string, string> = {
 
 const INITIAL_VISIBLE_SENSES = 6;
 
-const ClickableEnglishText: React.FC<{
-  text: string;
-  onWordClick: (word: string) => void;
-}> = ({ text, onWordClick }) => {
-  const tokens = text.split(/([A-Za-z][A-Za-z'-]{1,})/);
-  return (
-    <>
-      {tokens.map((token, idx) => {
-        if (/^[A-Za-z][A-Za-z'-]{1,}$/.test(token)) {
-          const clean = token.replace(/^'+|'+$/g, '');
-          if (clean.length >= 2) {
-            return (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => onWordClick(clean)}
-                title={`Tra từ "${clean}"`}
-                className="inline rounded px-0.5 italic text-slate-800 underline-offset-2 transition hover:bg-blue-500/12 hover:text-blue-700 hover:underline active:bg-blue-500/20 dark:text-slate-200 dark:hover:text-blue-300"
-              >
-                {token}
-              </button>
-            );
-          }
-        }
-        return (
-          <span key={idx} className="italic text-slate-800 dark:text-slate-200">
-            {token}
-          </span>
-        );
-      })}
-    </>
-  );
-};
-
 const SectionBlock: React.FC<{
   section: TudienSection;
+  sectionAnchorId: string;
+  preferredAccent: 'en-US' | 'en-GB';
+  speechRate: SpeechRateOption;
   onWordClick: (word: string) => void;
-}> = ({ section, onWordClick }) => {
+}> = ({ section, sectionAnchorId, preferredAccent, speechRate, onWordClick }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [showAllSenses, setShowAllSenses] = useState(false);
   const [showAllIdioms, setShowAllIdioms] = useState(false);
@@ -77,7 +56,10 @@ const SectionBlock: React.FC<{
 
   if (section.kind === 'etymology') {
     return (
-      <div className="ios-glass-subtle rounded-2xl border-amber-400/35 bg-amber-400/10 p-4 dark:border-amber-400/20 dark:bg-amber-400/8">
+      <div
+        id={sectionAnchorId}
+        className="ios-glass-subtle scroll-mt-24 rounded-2xl border-amber-400/35 bg-amber-400/10 p-4 dark:border-amber-400/20 dark:bg-amber-400/8"
+      >
         <div className="mb-1.5 text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
           {section.title}
         </div>
@@ -92,7 +74,7 @@ const SectionBlock: React.FC<{
 
   if (section.kind === 'related') {
     return (
-      <div className="ios-glass-subtle rounded-2xl p-4">
+      <div id={sectionAnchorId} className="ios-glass-subtle scroll-mt-24 rounded-2xl p-4">
         <div className="mb-2.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
           {section.title}
         </div>
@@ -113,7 +95,7 @@ const SectionBlock: React.FC<{
   }
 
   return (
-    <div className="space-y-3">
+    <div id={sectionAnchorId} className="scroll-mt-24 space-y-3">
       <button
         type="button"
         onClick={() => setCollapsed((v) => !v)}
@@ -129,11 +111,7 @@ const SectionBlock: React.FC<{
         </span>
         <div className="h-px flex-1 bg-slate-900/8 dark:bg-white/10" />
         <span className="flex h-7 w-7 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-900/5 dark:hover:bg-white/10">
-          {collapsed ? (
-            <ChevronDown className="h-4 w-4" />
-          ) : (
-            <ChevronUp className="h-4 w-4" />
-          )}
+          {collapsed ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
         </span>
       </button>
 
@@ -158,14 +136,28 @@ const SectionBlock: React.FC<{
                     {sense.examples.length > 0 && (
                       <ul className="ml-7 space-y-2 border-l-2 border-blue-400/40 pl-3 dark:border-blue-400/30">
                         {sense.examples.map((ex, eIdx) => (
-                          <li key={eIdx} className="text-sm leading-relaxed">
-                            <ClickableEnglishText text={ex.en} onWordClick={onWordClick} />
-                            {ex.vi && (
-                              <span className="text-slate-500 dark:text-slate-400">
-                                {' '}
-                                — {ex.vi}
-                              </span>
-                            )}
+                          <li
+                            key={eIdx}
+                            className="group flex items-start gap-1.5 text-sm leading-relaxed"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => speakWord(ex.en, preferredAccent, speechRate)}
+                              title="Nghe câu ví dụ"
+                              aria-label="Nghe câu ví dụ"
+                              className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-slate-400 transition hover:bg-blue-500/15 hover:text-blue-600 active:scale-90 dark:hover:text-blue-300"
+                            >
+                              <Volume2 className="h-3.5 w-3.5" />
+                            </button>
+                            <div className="min-w-0 flex-1">
+                              <ClickableEnglishText text={ex.en} onWordClick={onWordClick} />
+                              {ex.vi && (
+                                <span className="text-slate-500 dark:text-slate-400">
+                                  {' '}
+                                  — {ex.vi}
+                                </span>
+                              )}
+                            </div>
                           </li>
                         ))}
                       </ul>
@@ -203,20 +195,32 @@ const SectionBlock: React.FC<{
               </div>
               <ul className="space-y-2">
                 {visibleIdioms.map((idiom, idx) => (
-                  <li key={idx} className="text-sm leading-relaxed">
+                  <li key={idx} className="flex items-start gap-1.5 text-sm leading-relaxed">
                     <button
                       type="button"
-                      onClick={() => onWordClick(idiom.phrase.split(';')[0].trim())}
-                      className="text-left font-semibold italic text-indigo-700 hover:underline active:opacity-75 dark:text-indigo-300"
+                      onClick={() =>
+                        speakWord(idiom.phrase.split(';')[0].trim(), preferredAccent, speechRate)
+                      }
+                      title="Nghe cụm từ"
+                      className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-indigo-400 transition hover:bg-indigo-500/15 hover:text-indigo-600 active:scale-90 dark:hover:text-indigo-300"
                     >
-                      {idiom.phrase}
+                      <Volume2 className="h-3.5 w-3.5" />
                     </button>
-                    {idiom.meaning && (
-                      <span className="text-slate-700 dark:text-slate-300">
-                        {' '}
-                        — {idiom.meaning}
-                      </span>
-                    )}
+                    <div className="min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onClick={() => onWordClick(idiom.phrase.split(';')[0].trim())}
+                        className="text-left font-semibold italic text-indigo-700 hover:underline active:opacity-75 dark:text-indigo-300"
+                      >
+                        {idiom.phrase}
+                      </button>
+                      {idiom.meaning && (
+                        <span className="text-slate-700 dark:text-slate-300">
+                          {' '}
+                          — {idiom.meaning}
+                        </span>
+                      )}
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -277,8 +281,15 @@ const SectionBlock: React.FC<{
 const SubEntryBlock: React.FC<{
   sub: TudienSubEntry;
   index: number;
+  preferredAccent: 'en-US' | 'en-GB';
+  speechRate: SpeechRateOption;
   onWordClick: (word: string) => void;
-}> = ({ sub, index, onWordClick }) => {
+}> = ({ sub, index, preferredAccent, speechRate, onWordClick }) => {
+  const jumpToSection = (anchorId: string) => {
+    const el = document.getElementById(anchorId);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   return (
     <div
       className={
@@ -293,9 +304,10 @@ const SubEntryBlock: React.FC<{
         </h3>
         {sub.cefr && (
           <span
-            className={`rounded-full border px-2.5 py-0.5 text-xs font-bold ${CEFR_COLORS[sub.cefr] ||
+            className={`rounded-full border px-2.5 py-0.5 text-xs font-bold ${
+              CEFR_COLORS[sub.cefr] ||
               'border-slate-300/60 bg-slate-500/10 text-slate-700 dark:text-slate-300'
-              }`}
+            }`}
           >
             CEFR {sub.cefr}
           </span>
@@ -306,7 +318,7 @@ const SubEntryBlock: React.FC<{
         {sub.ipaUk && (
           <button
             type="button"
-            onClick={() => speakWord(sub.cleanHeadword, 'en-GB')}
+            onClick={() => speakWord(sub.cleanHeadword, 'en-GB', speechRate)}
             className="ios-glass-pill inline-flex min-h-10 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-slate-800 transition active:scale-95 dark:text-slate-100"
           >
             <Volume2 className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
@@ -317,7 +329,7 @@ const SubEntryBlock: React.FC<{
         {sub.ipaUs && (
           <button
             type="button"
-            onClick={() => speakWord(sub.cleanHeadword, 'en-US')}
+            onClick={() => speakWord(sub.cleanHeadword, 'en-US', speechRate)}
             className="ios-glass-pill inline-flex min-h-10 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-slate-800 transition active:scale-95 dark:text-slate-100"
           >
             <Volume2 className="h-3.5 w-3.5 text-rose-500 dark:text-rose-400" />
@@ -328,7 +340,7 @@ const SubEntryBlock: React.FC<{
         {!sub.ipaUk && !sub.ipaUs && sub.ipa && (
           <button
             type="button"
-            onClick={() => speakWord(sub.cleanHeadword, 'en-US')}
+            onClick={() => speakWord(sub.cleanHeadword, preferredAccent, speechRate)}
             className="ios-glass-pill inline-flex min-h-10 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-slate-800 transition active:scale-95 dark:text-slate-100"
           >
             <Volume2 className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
@@ -337,9 +349,36 @@ const SubEntryBlock: React.FC<{
         )}
       </div>
 
+      {/* POS Quick Jump Pills for multi-section words */}
+      {sub.sections.length > 1 && (
+        <div className="mb-4 flex select-none flex-wrap gap-1.5">
+          {sub.sections.map((section, sIdx) => {
+            const anchorId = `td-sec-${index}-${sIdx}`;
+            return (
+              <button
+                key={anchorId}
+                type="button"
+                onClick={() => jumpToSection(anchorId)}
+                className="ios-glass-pill rounded-full px-3 py-1 text-[11px] font-semibold text-slate-600 transition hover:text-blue-600 active:scale-95 dark:text-slate-300 dark:hover:text-blue-300"
+              >
+                {section.title}
+                {section.senses.length > 0 ? ` (${section.senses.length})` : ''}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       <div className="space-y-5">
         {sub.sections.map((section, sIdx) => (
-          <SectionBlock key={`${section.title}-${sIdx}`} section={section} onWordClick={onWordClick} />
+          <SectionBlock
+            key={`${section.title}-${sIdx}`}
+            section={section}
+            sectionAnchorId={`td-sec-${index}-${sIdx}`}
+            preferredAccent={preferredAccent}
+            speechRate={speechRate}
+            onWordClick={onWordClick}
+          />
         ))}
       </div>
     </div>
@@ -350,6 +389,9 @@ export const TudienCard: React.FC<TudienCardProps> = ({
   entry,
   loading,
   queryWord,
+  preferredAccent = 'en-US',
+  speechRate = 'normal',
+  spellingSuggestions = [],
   onWordClick,
 }) => {
   return (
@@ -364,7 +406,7 @@ export const TudienCard: React.FC<TudienCardProps> = ({
               Từ điển tổng hợp (redphx/tudien)
             </h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Chạm vào bất kỳ từ nào trong ví dụ để tra nối tiếp
+              Chạm từ để tra nối tiếp • Chạm loa để nghe câu ví dụ
             </p>
           </div>
         </div>
@@ -382,25 +424,58 @@ export const TudienCard: React.FC<TudienCardProps> = ({
             <div className="h-4 w-5/6 rounded-lg bg-slate-900/6 dark:bg-white/6" />
           </div>
         ) : !entry || entry.entries.length === 0 ? (
-          <div className="py-6 text-center text-sm text-slate-500 dark:text-slate-400">
-            Không tìm thấy mục từ <strong className="text-slate-700 dark:text-slate-200">"{queryWord}"</strong> trong bộ dữ liệu offline <code className="text-xs">redphx/tudien</code>.
+          <div className="space-y-4 py-6 text-center text-sm text-slate-500 dark:text-slate-400">
+            <p>
+              Không tìm thấy mục từ{' '}
+              <strong className="text-slate-700 dark:text-slate-200">"{queryWord}"</strong> trong bộ
+              dữ liệu offline <code className="text-xs">redphx/tudien</code>.
+            </p>
+            {spellingSuggestions.length > 0 && (
+              <div className="ios-glass-subtle mx-auto max-w-md rounded-2xl p-3.5 text-left">
+                <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-blue-700 dark:text-blue-300">
+                  <Wand2 className="h-3.5 w-3.5" />
+                  Có phải bạn muốn tìm:
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {spellingSuggestions.map((word) => (
+                    <button
+                      key={word}
+                      type="button"
+                      onClick={() => onWordClick(word)}
+                      className="ios-glass-pill min-h-9 rounded-full px-3.5 py-1.5 text-xs font-semibold text-blue-700 transition hover:text-blue-600 active:scale-95 dark:text-blue-300"
+                    >
+                      {word}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <>
+            {entry.matchedViaStem && (
+              <div className="ios-glass-subtle mb-4 flex items-center gap-2 rounded-2xl border-blue-400/35 bg-blue-500/8 px-3.5 py-2 text-xs text-blue-800 dark:text-blue-200">
+                <Wand2 className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  Không có mục riêng cho <strong>"{entry.queryWord}"</strong> — đang hiển thị từ
+                  gốc <strong>"{entry.matchedViaStem}"</strong>.
+                </span>
+              </div>
+            )}
+
             {entry.entries.map((sub, idx) => (
               <SubEntryBlock
                 key={`${sub.cleanHeadword}-${idx}`}
                 sub={sub}
                 index={idx}
+                preferredAccent={preferredAccent}
+                speechRate={speechRate}
                 onWordClick={onWordClick}
               />
             ))}
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-900/6 pt-3 text-[11px] text-slate-500 dark:border-white/10 dark:text-slate-400">
-              <span>
-                Nguồn: github.com/redphx/tudien
-              </span>
-
+              <span>Nguồn: github.com/redphx/tudien</span>
             </div>
           </>
         )}

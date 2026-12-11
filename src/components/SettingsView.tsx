@@ -1,15 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpCircle,
   CheckCircle2,
   Database,
+  Download,
   Github,
+  HardDriveDownload,
   Monitor,
   Moon,
   RefreshCw,
   Smartphone,
   Sun,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -17,6 +20,9 @@ import type {
   DictionarySourceFilter,
   FontSizeOption,
   FullUpdateReport,
+  HistoryItem,
+  SavedWord,
+  SpeechRateOption,
   ThemeMode,
 } from '../types/dictionary';
 import {
@@ -26,13 +32,32 @@ import {
 import { getPlatformName } from '../services/capacitorService';
 import { APP_VERSION } from '../config/appMeta';
 import { hasPendingUpdate } from '../services/githubUpdateService';
+import {
+  createAnkiTsv,
+  createBackupJson,
+  downloadTextFile,
+  parseBackupJson,
+} from '../services/backupService';
+import {
+  clearPwaOfflineCache,
+  getPwaCachedFileCount,
+  isWebPwaSupported,
+  precacheCoreDictionary,
+} from '../services/pwaService';
 
 interface SettingsViewProps {
   settings: AppSettings;
   meta: DictMeta | null;
+  bookmarks: SavedWord[];
+  history: HistoryItem[];
   updateReport: FullUpdateReport | null;
   checkingUpdates: boolean;
   onChange: (next: AppSettings) => void;
+  onImportBackup: (data: {
+    bookmarks: SavedWord[];
+    history: HistoryItem[];
+    settings?: Partial<AppSettings>;
+  }) => void;
   onCheckUpdates: () => void;
   onOpenUpdateModal: () => void;
   onNotify: (msg: string) => void;
@@ -41,37 +66,106 @@ interface SettingsViewProps {
 export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   meta,
+  bookmarks,
+  history,
   updateReport,
   checkingUpdates,
   onChange,
+  onImportBackup,
   onCheckUpdates,
   onOpenUpdateModal,
   onNotify,
 }) => {
   const [cacheCount, setCacheCount] = useState(0);
+  const [pwaCacheCount, setPwaCacheCount] = useState(0);
+  const [precaching, setPrecaching] = useState(false);
+  const [precacheProgress, setPrecacheProgress] = useState<{ done: number; total: number } | null>(
+    null
+  );
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const pwaSupported = isWebPwaSupported();
 
   useEffect(() => {
     let active = true;
     void getWiktionaryCacheCount().then((c) => {
       if (active) setCacheCount(c);
     });
+    if (pwaSupported) {
+      void getPwaCachedFileCount().then((c) => {
+        if (active) setPwaCacheCount(c);
+      });
+    }
     return () => {
       active = false;
     };
-  }, []);
+  }, [pwaSupported]);
 
   const update = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
     onChange({ ...settings, [key]: value });
   };
 
   const updateAvailable = hasPendingUpdate(updateReport);
+  const cefrTotal = meta?.cefrCounts
+    ? Object.values(meta.cefrCounts).reduce((sum, n) => sum + (n || 0), 0)
+    : 0;
+
+  const handleExportBackup = () => {
+    const json = createBackupJson(bookmarks, history, settings);
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadTextFile(`vndictionary-backup-${stamp}.json`, json, 'application/json;charset=utf-8');
+    onNotify(`Đã xuất sao lưu (${bookmarks.length} từ đã lưu, ${history.length} lịch sử)`);
+  };
+
+  const handleExportAnki = () => {
+    if (bookmarks.length === 0) {
+      onNotify('Chưa có từ vựng nào trong sổ tay để xuất Anki');
+      return;
+    }
+    const tsv = createAnkiTsv(bookmarks);
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadTextFile(
+      `vndictionary-anki-${stamp}.tsv`,
+      tsv,
+      'text/tab-separated-values;charset=utf-8'
+    );
+    onNotify(`Đã xuất ${bookmarks.length} từ định dạng Anki (.tsv)`);
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseBackupJson(text);
+      onImportBackup(parsed);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Không thể đọc tệp sao lưu');
+    }
+  };
+
+  const handlePrecachePwa = async () => {
+    setPrecaching(true);
+    setPrecacheProgress({ done: 0, total: 34 });
+    try {
+      await precacheCoreDictionary((done, total) => {
+        setPrecacheProgress({ done, total });
+      });
+      const count = await getPwaCachedFileCount();
+      setPwaCacheCount(count);
+      onNotify('Đã tải sẵn chỉ mục từ điển & CEFR offline trên trình duyệt!');
+    } finally {
+      setPrecaching(false);
+      setPrecacheProgress(null);
+    }
+  };
 
   return (
     <div className="space-y-5">
       <div>
         <h2 className="text-lg font-bold text-slate-900 dark:text-white">Cài đặt</h2>
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          Giao diện kính mờ iOS, nguồn từ điển và cập nhật tự động
+          Giao diện kính mờ iOS, phát âm, sao lưu dữ liệu và cập nhật tự động
         </p>
       </div>
 
@@ -174,10 +268,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 key={id}
                 type="button"
                 onClick={() => update('theme', id)}
-                className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition ${settings.theme === id
+                className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition ${
+                  settings.theme === id
                     ? 'ios-segmented-active text-blue-700 dark:text-blue-300'
                     : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                  }`}
+                }`}
               >
                 <Icon className="h-3.5 w-3.5" />
                 {label}
@@ -202,10 +297,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 key={id}
                 type="button"
                 onClick={() => update('fontSize', id)}
-                className={`rounded-xl py-2 text-xs font-semibold transition ${settings.fontSize === id
+                className={`rounded-xl py-2 text-xs font-semibold transition ${
+                  settings.fontSize === id
                     ? 'ios-segmented-active text-blue-700 dark:text-blue-300'
                     : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                  }`}
+                }`}
               >
                 {label}
               </button>
@@ -214,7 +310,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </div>
 
-      {/* Dictionary preferences */}
+      {/* Dictionary & Pronunciation Preferences */}
       <div className="ios-glass space-y-4 rounded-3xl p-4 sm:p-5">
         <div>
           <label className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -232,10 +328,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 key={id}
                 type="button"
                 onClick={() => update('defaultSource', id)}
-                className={`rounded-xl py-2 text-xs font-semibold transition ${settings.defaultSource === id
+                className={`rounded-xl py-2 text-xs font-semibold transition ${
+                  settings.defaultSource === id
                     ? 'ios-segmented-active text-blue-700 dark:text-blue-300'
                     : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                  }`}
+                }`}
               >
                 {label}
               </button>
@@ -243,31 +340,62 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        <div>
-          <label className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Giọng phát âm mặc định
-          </label>
-          <div className="ios-segmented grid grid-cols-2 gap-1 rounded-2xl p-1">
-            <button
-              type="button"
-              onClick={() => update('preferredAccent', 'en-US')}
-              className={`rounded-xl py-2 text-xs font-semibold transition ${settings.preferredAccent === 'en-US'
-                  ? 'ios-segmented-active text-blue-700 dark:text-blue-300'
-                  : 'text-slate-600 dark:text-slate-300'
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Giọng phát âm mặc định
+            </label>
+            <div className="ios-segmented grid grid-cols-2 gap-1 rounded-2xl p-1">
+              <button
+                type="button"
+                onClick={() => update('preferredAccent', 'en-US')}
+                className={`rounded-xl py-2 text-xs font-semibold transition ${
+                  settings.preferredAccent === 'en-US'
+                    ? 'ios-segmented-active text-blue-700 dark:text-blue-300'
+                    : 'text-slate-600 dark:text-slate-300'
                 }`}
-            >
-              Tiếng Anh - Mỹ (US)
-            </button>
-            <button
-              type="button"
-              onClick={() => update('preferredAccent', 'en-GB')}
-              className={`rounded-xl py-2 text-xs font-semibold transition ${settings.preferredAccent === 'en-GB'
-                  ? 'ios-segmented-active text-blue-700 dark:text-blue-300'
-                  : 'text-slate-600 dark:text-slate-300'
+              >
+                Anh - Mỹ (US)
+              </button>
+              <button
+                type="button"
+                onClick={() => update('preferredAccent', 'en-GB')}
+                className={`rounded-xl py-2 text-xs font-semibold transition ${
+                  settings.preferredAccent === 'en-GB'
+                    ? 'ios-segmented-active text-blue-700 dark:text-blue-300'
+                    : 'text-slate-600 dark:text-slate-300'
                 }`}
-            >
-              Tiếng Anh - Anh (UK)
-            </button>
+              >
+                Anh - Anh (UK)
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Tốc độ phát âm
+            </label>
+            <div className="ios-segmented grid grid-cols-2 gap-1 rounded-2xl p-1">
+              {(
+                [
+                  { id: 'normal', label: 'Chuẩn (1.0x)' },
+                  { id: 'slow', label: 'Chậm (0.7x)' },
+                ] as Array<{ id: SpeechRateOption; label: string }>
+              ).map(({ id, label }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => update('speechRate', id)}
+                  className={`rounded-xl py-2 text-xs font-semibold transition ${
+                    settings.speechRate === id
+                      ? 'ios-segmented-active text-blue-700 dark:text-blue-300'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -289,7 +417,57 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </label>
       </div>
 
-      {/* Data & Attribution */}
+      {/* Backup, Restore & Anki Export */}
+      <div className="ios-glass space-y-3 rounded-3xl p-4 sm:p-5">
+        <div>
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Sao lưu & Xuất dữ liệu
+          </div>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            Lưu trữ an toàn sổ tay ({bookmarks.length} từ), ghi chú, tiến trình SRS và lịch sử để
+            khôi phục hoặc nhập vào Anki / Quizlet.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2 select-none">
+          <button
+            type="button"
+            onClick={handleExportBackup}
+            className="ios-tint-btn inline-flex min-h-10 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold text-white transition active:scale-95"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Sao lưu JSON
+          </button>
+
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="ios-glass-pill inline-flex min-h-10 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold text-slate-700 transition active:scale-95 dark:text-slate-200"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            Khôi phục JSON
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportAnki}
+            className="ios-glass-pill inline-flex min-h-10 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold text-indigo-700 transition active:scale-95 dark:text-indigo-300"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Xuất Anki (.tsv)
+          </button>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={handleImportFile}
+            className="hidden"
+          />
+        </div>
+      </div>
+
+      {/* Data, PWA Offline & Platform */}
       <div className="ios-glass space-y-3 rounded-3xl p-4 text-sm sm:p-5">
         <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
           <Database className="h-3.5 w-3.5" /> Dữ liệu & Nền tảng
@@ -313,18 +491,69 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </span>
           </div>
 
+          {cefrTotal > 0 && (
+            <div className="flex items-center justify-between">
+              <span>Bộ từ chuẩn CEFR (A1–C2)</span>
+              <span className="font-semibold text-slate-900 dark:text-white">
+                {cefrTotal.toLocaleString('vi-VN')} từ
+              </span>
+            </div>
+          )}
+
+          {meta?.viPhraseCount ? (
+            <div className="flex items-center justify-between">
+              <span>Chỉ mục tra ngược Việt → Anh</span>
+              <span className="font-semibold text-slate-900 dark:text-white">
+                {meta.viPhraseCount.toLocaleString('vi-VN')} cụm từ
+              </span>
+            </div>
+          ) : null}
+
           <div className="flex items-center justify-between">
             <span>Cache Wiktionary trên máy</span>
             <span className="font-semibold text-slate-900 dark:text-white">
               {cacheCount} mục từ
             </span>
           </div>
+
+          {pwaSupported && (
+            <div className="flex items-center justify-between">
+              <span>Cache PWA Offline (Web)</span>
+              <span className="font-semibold text-slate-900 dark:text-white">
+                {pwaCacheCount} tệp đã lưu
+              </span>
+            </div>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-900/6 pt-3 dark:border-white/10">
-          <div className="flex flex-wrap gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-2 border-t border-slate-900/6 pt-3 dark:border-white/10">
+          {pwaSupported && (
+            <button
+              type="button"
+              disabled={precaching}
+              onClick={handlePrecachePwa}
+              className="ios-glass-pill inline-flex min-h-10 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-blue-700 active:scale-95 disabled:opacity-60 dark:text-blue-300"
+            >
+              <HardDriveDownload className="h-3.5 w-3.5" />
+              {precaching && precacheProgress
+                ? `Đang tải offline (${precacheProgress.done}/${precacheProgress.total})...`
+                : 'Tải sẵn chỉ mục offline (Web)'}
+            </button>
+          )}
 
-          </div>
+          {pwaSupported && pwaCacheCount > 0 && (
+            <button
+              type="button"
+              onClick={async () => {
+                const cleared = await clearPwaOfflineCache();
+                setPwaCacheCount(0);
+                onNotify(`Đã xóa ${cleared} tệp cache PWA`);
+              }}
+              className="ios-glass-pill inline-flex min-h-10 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-slate-700 active:scale-95 dark:text-slate-200"
+            >
+              <Trash2 className="h-3.5 w-3.5" /> Xóa cache PWA
+            </button>
+          )}
 
           {cacheCount > 0 && (
             <button

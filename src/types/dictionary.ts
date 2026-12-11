@@ -1,8 +1,29 @@
 export type DictionarySourceFilter = 'both' | 'tudien' | 'wiktionary';
 
+export type SearchDirection = 'en-vi' | 'vi-en';
+
+export type CefrLevel = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
+
 export type ThemeMode = 'system' | 'light' | 'dark';
 
 export type FontSizeOption = 'sm' | 'md' | 'lg';
+
+export type SpeechRateOption = 'normal' | 'slow';
+
+export type SrsRating = 'again' | 'hard' | 'good' | 'easy';
+
+export interface CefrWordItem {
+  word: string;
+  ipa: string;
+  shortMeaning: string;
+  level: CefrLevel;
+}
+
+export interface ViEnResult {
+  viPhrase: string;
+  englishWords: string[];
+  exact?: boolean;
+}
 
 export interface DictMeta {
   bookname: string;
@@ -14,14 +35,17 @@ export interface DictMeta {
   uniqueDefinitions: number;
   blockCount: number;
   buckets: Record<string, number>;
+  cefrCounts?: Partial<Record<CefrLevel, number>>;
+  viPhraseCount?: number;
   featuredWords: string[];
   generatedAt: string;
 }
 
 export interface SearchSuggestion {
   word: string;
-  source: 'tudien' | 'wiktionary';
+  source: 'tudien' | 'wiktionary' | 'vi-en';
   exact?: boolean;
+  subtitle?: string;
 }
 
 export interface TudienExample {
@@ -63,6 +87,7 @@ export interface TudienSubEntry {
 export interface TudienEntry {
   queryWord: string;
   matchedWord: string;
+  matchedViaStem?: string;
   entries: TudienSubEntry[];
   rawHtml: string;
   sourceAttribution?: string;
@@ -111,6 +136,12 @@ export interface SavedWord {
   savedAt: number;
   reviewCount?: number;
   mastered?: boolean;
+  intervalDays?: number;
+  easeFactor?: number;
+  nextReviewAt?: number;
+  lastReviewedAt?: number;
+  tags?: string[];
+  note?: string;
 }
 
 export interface HistoryItem {
@@ -125,6 +156,7 @@ export interface AppSettings {
   defaultSource: DictionarySourceFilter;
   autoFetchWiktionary: boolean;
   preferredAccent: 'en-US' | 'en-GB';
+  speechRate: SpeechRateOption;
   autoCheckUpdates: boolean;
 }
 

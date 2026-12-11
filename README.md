@@ -13,13 +13,19 @@
    - Kết nối trực tiếp MediaWiki API (`vi.wiktionary.org/w/api.php`) để trích xuất riêng mục **Tiếng Anh** (từ nguyên, IPA, file ghi âm phát âm từ Wikimedia Commons, định nghĩa theo từ loại, từ đồng nghĩa/trái nghĩa/dẫn xuất).
    - Tự động lưu cache các mục từ đã tra cứu để xem lại khi không có mạng.
 
-## Tính năng chính
+## Tính năng chính (v1.3.0)
 
-- **Tra cứu song nguồn tức thì**: Tìm kiếm gợi ý offline theo tiền tố kết hợp gợi ý trực tuyến từ Wiktionary tiếng Việt (`Ctrl+K` hoặc `/` trên desktop).
-- **Phát âm chuẩn Anh - Anh (UK) & Anh - Mỹ (US)**: Ưu tiên âm thanh thật từ Wikimedia Commons (Wiktionary) và hỗ trợ Web Speech API.
-- **Sổ tay từ vựng & Flashcard ôn tập**: Lưu từ yêu thích, đánh dấu đã thuộc và lật thẻ Flashcard ôn luyện.
-- **Lịch sử tra cứu**: Tự động lưu 100 từ tra cứu gần nhất.
-- **Giao diện thích ứng Web & Di động**: Thanh điều hướng dưới đáy (Bottom Tab Bar) + Safe-area cho iOS/Android, hỗ trợ nút Back phần cứng Android, rung phản hồi (Haptics), chia sẻ gốc (Capacitor Share), chế độ Sáng/Tối/Theo hệ thống và tùy chỉnh cỡ chữ.
+- **Tra cứu song nguồn & 2 chiều (Anh ⇄ Việt)**:
+  - Gợi ý offline tức thì theo tiền tố + tự động quy về từ gốc (lemmatization) + gợi ý sửa lỗi chính tả thông minh (*"Có phải bạn muốn tìm..."*) khi gõ sai.
+  - Chỉ mục tra ngược **Việt → Anh** (>136.000 cụm từ, hỗ trợ gõ không dấu) và tìm kiếm bằng **giọng nói (Voice Search)**.
+  - Chạm bất kỳ từ tiếng Anh nào trong câu ví dụ để tra nối tiếp kèm thanh breadcrumb hành trình tra từ & đồng bộ URL (`?w=...`).
+- **Phát âm chuẩn Anh - Anh (UK) & Anh - Mỹ (US)**: Ưu tiên âm thanh người thật từ Wikimedia Commons (Wiktionary), phát âm từng câu ví dụ & thành ngữ, kèm chế độ **đọc chậm 0.7x**.
+- **Bộ từ chuẩn CEFR A1–C2**: Khám phá hơn **7.100 từ vựng** phân cấp từ A1 đến C2, nghe phát âm và lưu nhanh vào sổ tay.
+- **Sổ tay học từ thông minh**:
+  - **Flashcard SRS (SM-2)** với 4 mức đánh giá (*Quên / Khó / Nhớ / Rất dễ*), tự lên lịch ôn tập, xáo trộn thẻ và đảo chiều Việt → Anh.
+  - **Trắc nghiệm 4 đáp án** & **Nghe - Chép chính tả (Dictation)** chạy hoàn toàn offline.
+  - Gắn **Thẻ phân loại (Tags)**, **Ghi chú cá nhân**, **Sao lưu/Khôi phục JSON** và xuất **Anki/Quizlet (.tsv)**.
+- **Đa nền tảng Web PWA & Mobile Native**: Service Worker offline thực sự trên Web, thanh điều hướng 5 tab kính mờ Liquid Glass, nút Back phần cứng Android, rung phản hồi (Haptics), tra nhanh từ bôi đen trên Android (`ACTION_PROCESS_TEXT`), chế độ Sáng/Tối/Theo hệ thống và cập nhật OTA tự động.
 
 ## Cài đặt & Phát triển
 
