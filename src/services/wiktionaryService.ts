@@ -7,10 +7,12 @@ import type {
 } from '../types/dictionary';
 
 const WIKTIONARY_API = 'https://vi.wiktionary.org/w/api.php';
-const WIKTIONARY_CACHE_PREFIX = 'vndict_wikt_v1_';
-const WIKTIONARY_CACHE_INDEX_KEY = 'vndict_wikt_index_v1';
-const MAX_CACHE_ITEMS = 120;
-const CACHE_TTL_MS = 1000 * 60 * 60 * 24 * 14; // 14 days
+const IDB_NAME = 'vndict_cache_db';
+const IDB_STORE = 'wiktionary_entries';
+const IDB_VERSION = 1;
+const LEGACY_INDEX_KEY = 'vndict_wikt_index_v1';
+const CACHE_TTL_MS = 1000 * 60 * 60 * 24 * 21; // 21 days
+const MAX_IDB_ITEMS = 1000;
 
 const POS_HEADINGS = [
   'danh từ',
@@ -39,6 +41,40 @@ const POS_HEADINGS = [
   'địa danh',
 ];
 
+interface CachedRecord {
+  key: string;
+  entry: WiktionaryEntry;
+  accessedAt: number;
+}
+
+const memoryFallback = new Map<string, CachedRecord>();
+let dbPromise: Promise<IDBDatabase | null> | null = null;
+
+function openCacheDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') {
+    return Promise.resolve(null);
+  }
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve) => {
+      try {
+        const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(IDB_STORE)) {
+            const store = db.createObjectStore(IDB_STORE, { keyPath: 'key' });
+            store.createIndex('accessedAt', 'accessedAt', { unique: false });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+  return dbPromise;
+}
+
 function cleanText(text: string): string {
   return text
     .replace(/\[\s*sửa\s*\]/gi, '')
@@ -47,67 +83,151 @@ function cleanText(text: string): string {
     .trim();
 }
 
-function getCacheKey(word: string): string {
-  return WIKTIONARY_CACHE_PREFIX + word.trim().toLowerCase();
+function normalizeCacheKey(word: string): string {
+  return word.trim().toLowerCase();
 }
 
-function readCachedEntry(word: string): WiktionaryEntry | null {
-  try {
-    const raw = localStorage.getItem(getCacheKey(word));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as WiktionaryEntry;
-    if (Date.now() - parsed.fetchedAt > CACHE_TTL_MS) {
-      localStorage.removeItem(getCacheKey(word));
+async function readCachedEntry(word: string): Promise<WiktionaryEntry | null> {
+  const key = normalizeCacheKey(word);
+
+  const db = await openCacheDb();
+  if (!db) {
+    const rec = memoryFallback.get(key);
+    if (!rec) return null;
+    if (Date.now() - rec.entry.fetchedAt > CACHE_TTL_MS) {
+      memoryFallback.delete(key);
       return null;
     }
-    return { ...parsed, fromCache: true };
-  } catch {
-    return null;
+    return { ...rec.entry, fromCache: true };
   }
+
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get(key);
+      req.onsuccess = () => {
+        const rec = req.result as CachedRecord | undefined;
+        if (!rec) {
+          resolve(null);
+          return;
+        }
+        if (Date.now() - rec.entry.fetchedAt > CACHE_TTL_MS) {
+          resolve(null);
+          return;
+        }
+        resolve({ ...rec.entry, fromCache: true });
+      };
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
 }
 
-function writeCachedEntry(word: string, entry: WiktionaryEntry): void {
-  try {
-    const key = getCacheKey(word);
-    localStorage.setItem(key, JSON.stringify({ ...entry, fromCache: false }));
+async function writeCachedEntry(word: string, entry: WiktionaryEntry): Promise<void> {
+  const key = normalizeCacheKey(word);
+  const record: CachedRecord = {
+    key,
+    entry: { ...entry, fromCache: false },
+    accessedAt: Date.now(),
+  };
 
-    const rawIndex = localStorage.getItem(WIKTIONARY_CACHE_INDEX_KEY);
-    const list: string[] = rawIndex ? (JSON.parse(rawIndex) as string[]) : [];
-    const filtered = [key, ...list.filter((k) => k !== key)];
-    while (filtered.length > MAX_CACHE_ITEMS) {
-      const evicted = filtered.pop();
-      if (evicted) localStorage.removeItem(evicted);
-    }
-    localStorage.setItem(WIKTIONARY_CACHE_INDEX_KEY, JSON.stringify(filtered));
-  } catch {
-    // Ignore storage quota errors
+  const db = await openCacheDb();
+  if (!db) {
+    memoryFallback.set(key, record);
+    return;
   }
+
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const store = tx.objectStore(IDB_STORE);
+      store.put(record);
+
+      // Trim oldest entries if store exceeds MAX_IDB_ITEMS
+      const countReq = store.count();
+      countReq.onsuccess = () => {
+        const excess = countReq.result - MAX_IDB_ITEMS;
+        if (excess > 0) {
+          let removed = 0;
+          const cursorReq = store.index('accessedAt').openCursor();
+          cursorReq.onsuccess = () => {
+            const cursor = cursorReq.result;
+            if (cursor && removed < excess) {
+              cursor.delete();
+              removed++;
+              cursor.continue();
+            }
+          };
+        }
+      };
+
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
 }
 
-export function clearWiktionaryCache(): number {
-  let count = 0;
+export async function clearWiktionaryCache(): Promise<number> {
+  let cleared = 0;
+
+  // Also clean up any legacy localStorage cache items from v1.0-v1.1
   try {
-    const rawIndex = localStorage.getItem(WIKTIONARY_CACHE_INDEX_KEY);
-    const list: string[] = rawIndex ? (JSON.parse(rawIndex) as string[]) : [];
-    for (const k of list) {
-      localStorage.removeItem(k);
-      count++;
+    const rawIndex = localStorage.getItem(LEGACY_INDEX_KEY);
+    if (rawIndex) {
+      const list = JSON.parse(rawIndex) as string[];
+      for (const k of list) {
+        localStorage.removeItem(k);
+        cleared++;
+      }
+      localStorage.removeItem(LEGACY_INDEX_KEY);
     }
-    localStorage.removeItem(WIKTIONARY_CACHE_INDEX_KEY);
   } catch {
     // ignore
   }
-  return count;
+
+  const db = await openCacheDb();
+  if (!db) {
+    cleared += memoryFallback.size;
+    memoryFallback.clear();
+    return cleared;
+  }
+
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const store = tx.objectStore(IDB_STORE);
+      const countReq = store.count();
+      countReq.onsuccess = () => {
+        cleared += countReq.result;
+        store.clear();
+      };
+      tx.oncomplete = () => resolve(cleared);
+      tx.onerror = () => resolve(cleared);
+    } catch {
+      resolve(cleared);
+    }
+  });
 }
 
-export function getWiktionaryCacheCount(): number {
-  try {
-    const rawIndex = localStorage.getItem(WIKTIONARY_CACHE_INDEX_KEY);
-    const list: string[] = rawIndex ? (JSON.parse(rawIndex) as string[]) : [];
-    return list.length;
-  } catch {
-    return 0;
+export async function getWiktionaryCacheCount(): Promise<number> {
+  const db = await openCacheDb();
+  if (!db) {
+    return memoryFallback.size;
   }
+
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).count();
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(0);
+    } catch {
+      resolve(0);
+    }
+  });
 }
 
 function getHeadingInfo(el: Element): { level: number; text: string } | null {
@@ -180,7 +300,6 @@ function parseOrderedListSenses(ol: Element): WiktionarySense[] {
   for (const li of items) {
     const clone = li.cloneNode(true) as Element;
 
-    // Extract examples from <dl>, <ul class="...ux...">, or <span class="h-usage-example">
     const examples: string[] = [];
     const subSenses: string[] = [];
 
@@ -210,7 +329,6 @@ function parseOrderedListSenses(ol: Element): WiktionarySense[] {
       dl.remove();
     }
 
-    // Extract context labels like (bóng chày, lóng)
     const labels: string[] = [];
     for (const labelEl of Array.from(
       clone.querySelectorAll('.ib-content, .usage-label-sense')
@@ -219,7 +337,6 @@ function parseOrderedListSenses(ol: Element): WiktionarySense[] {
       if (lb) labels.push(lb);
     }
 
-    // Remove reference footnotes [1]
     clone.querySelectorAll('sup.reference, style, .noprint').forEach((n) => n.remove());
 
     const definition = cleanText(clone.textContent || '');
@@ -282,14 +399,12 @@ export function parseWiktionaryHtml(
       continue;
     }
 
-    // Pronunciation section
     if (currentSection.includes('cách phát âm') || currentSection.includes('phát âm')) {
       for (const ipaEl of Array.from(node.querySelectorAll('.IPA'))) {
         const val = cleanText(ipaEl.textContent || '');
         if (val && !ipa.includes(val)) ipa.push(val);
       }
 
-      // Extract audio tags or links to .ogg/.mp3
       for (const audioEl of Array.from(node.querySelectorAll('audio'))) {
         const srcEl = audioEl.querySelector('source');
         const src = srcEl?.getAttribute('src') || audioEl.getAttribute('src') || '';
@@ -322,7 +437,6 @@ export function parseWiktionaryHtml(
       continue;
     }
 
-    // Etymology section
     if (currentSection.includes('từ nguyên')) {
       if (node.tagName === 'P') {
         const clone = node.cloneNode(true) as Element;
@@ -335,7 +449,6 @@ export function parseWiktionaryHtml(
       continue;
     }
 
-    // Synonyms / Antonyms / Derived / Related
     if (currentSection.includes('đồng nghĩa')) {
       synonyms.push(...extractTermsFromNode(node, 20));
       continue;
@@ -357,7 +470,6 @@ export function parseWiktionaryHtml(
       continue;
     }
 
-    // Inside a Part of Speech section
     if (activePos) {
       if (node.tagName === 'P' && !activePos.headLine) {
         const clone = node.cloneNode(true) as Element;
@@ -423,11 +535,10 @@ export async function lookupWiktionary(
   if (!trimmed) return null;
 
   if (!options?.forceRefresh) {
-    const cached = readCachedEntry(trimmed);
+    const cached = await readCachedEntry(trimmed);
     if (cached) return cached;
   }
 
-  // Try exact title first, then lowercase
   const candidates =
     trimmed === trimmed.toLowerCase() ? [trimmed] : [trimmed, trimmed.toLowerCase()];
 
@@ -460,14 +571,13 @@ export async function lookupWiktionary(
 
     const parsed = parseWiktionaryHtml(trimmed, data.parse.title, data.parse.text['*']);
     if (parsed) {
-      // Resolve missing direct URLs for Wikimedia audio files (non-blocking fallback)
       for (const a of parsed.audio) {
         if (!a.url && a.fileName) {
           a.url = await resolveAudioUrl(a.fileName);
         }
       }
       parsed.audio = parsed.audio.filter((a) => Boolean(a.url));
-      writeCachedEntry(trimmed, parsed);
+      void writeCachedEntry(trimmed, parsed);
       return parsed;
     }
   }

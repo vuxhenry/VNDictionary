@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowUpCircle,
   CheckCircle2,
@@ -48,7 +48,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenUpdateModal,
   onNotify,
 }) => {
-  const [cacheCount, setCacheCount] = useState(() => getWiktionaryCacheCount());
+  const [cacheCount, setCacheCount] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    void getWiktionaryCacheCount().then((c) => {
+      if (active) setCacheCount(c);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const update = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
     onChange({ ...settings, [key]: value });
@@ -319,14 +329,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {cacheCount > 0 && (
             <button
               type="button"
-              onClick={() => {
-                const cleared = clearWiktionaryCache();
+              onClick={async () => {
+                const cleared = await clearWiktionaryCache();
                 setCacheCount(0);
                 onNotify(`Đã xóa ${cleared} mục từ cache Wiktionary`);
               }}
-              className="ios-glass-pill inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium text-slate-700 dark:text-slate-200"
+              className="ios-glass-pill inline-flex min-h-10 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-slate-700 active:scale-95 dark:text-slate-200"
             >
-              <Trash2 className="h-3 w-3" /> Xóa cache Wiktionary
+              <Trash2 className="h-3.5 w-3.5" /> Xóa cache Wiktionary
             </button>
           )}
         </div>

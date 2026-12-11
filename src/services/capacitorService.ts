@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
-import { Haptics, ImpactStyle } from '@capacitor/haptics';
+import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
+import { Keyboard } from '@capacitor/keyboard';
 import { Share } from '@capacitor/share';
 import { StatusBar, Style } from '@capacitor/status-bar';
 
@@ -24,12 +25,83 @@ export async function triggerHapticLight(): Promise<void> {
   }
 }
 
+export async function triggerHapticMedium(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await Haptics.impact({ style: ImpactStyle.Medium });
+  } catch {
+    // ignore
+  }
+}
+
+export async function triggerHapticSuccess(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await Haptics.notification({ type: NotificationType.Success });
+  } catch {
+    // ignore
+  }
+}
+
+export async function hideKeyboard(): Promise<void> {
+  if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+    document.activeElement.blur();
+  }
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await Keyboard.hide();
+  } catch {
+    // ignore if keyboard is already hidden
+  }
+}
+
+/**
+ * Subscribe to soft keyboard visibility changes on native Android/iOS (Capacitor Keyboard)
+ * and mobile Web browsers (visualViewport shrink heuristic).
+ */
+export function subscribeKeyboardVisibility(onChange: (open: boolean) => void): () => void {
+  if (Capacitor.isNativePlatform()) {
+    const showPromise = Keyboard.addListener('keyboardWillShow', () => onChange(true));
+    const hidePromise = Keyboard.addListener('keyboardWillHide', () => onChange(false));
+    const didShowPromise = Keyboard.addListener('keyboardDidShow', () => onChange(true));
+    const didHidePromise = Keyboard.addListener('keyboardDidHide', () => onChange(false));
+
+    return () => {
+      showPromise.then((h) => h.remove()).catch(() => {});
+      hidePromise.then((h) => h.remove()).catch(() => {});
+      didShowPromise.then((h) => h.remove()).catch(() => {});
+      didHidePromise.then((h) => h.remove()).catch(() => {});
+    };
+  }
+
+  if (typeof window === 'undefined' || !window.visualViewport) {
+    return () => {};
+  }
+
+  const vv = window.visualViewport;
+  let baselineHeight = Math.max(window.innerHeight, vv.height);
+
+  const handleResize = () => {
+    if (window.innerHeight > baselineHeight) {
+      baselineHeight = window.innerHeight;
+    }
+    const heightDiff = baselineHeight - vv.height;
+    const isInputFocused =
+      document.activeElement?.tagName === 'INPUT' ||
+      document.activeElement?.tagName === 'TEXTAREA';
+    onChange(isInputFocused && heightDiff > 140);
+  };
+
+  vv.addEventListener('resize', handleResize);
+  return () => vv.removeEventListener('resize', handleResize);
+}
+
 export async function syncStatusBarTheme(isDark: boolean): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
   try {
     await StatusBar.setStyle({ style: isDark ? Style.Dark : Style.Light });
     if (Capacitor.getPlatform() === 'android') {
-      await StatusBar.setBackgroundColor({ color: isDark ? '#020617' : '#ffffff' });
+      await StatusBar.setBackgroundColor({ color: isDark ? '#050914' : '#eef3fb' });
     }
   } catch {
     // ignore

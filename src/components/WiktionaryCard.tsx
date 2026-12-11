@@ -1,13 +1,15 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertCircle,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   Globe,
   HardDrive,
   RefreshCw,
   Volume2,
 } from 'lucide-react';
-import type { WiktionaryEntry } from '../types/dictionary';
+import type { WiktionaryEntry, WiktionaryPosSection } from '../types/dictionary';
 import { playAudioUrl, speakWord } from '../services/speechService';
 
 interface WiktionaryCardProps {
@@ -20,6 +22,90 @@ interface WiktionaryCardProps {
   onWordClick: (word: string) => void;
 }
 
+const WiktionaryPosBlock: React.FC<{ pos: WiktionaryPosSection }> = ({ pos }) => {
+  const [collapsed, setCollapsed] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const visible = showAll ? pos.senses : pos.senses.slice(0, 6);
+
+  return (
+    <div className="space-y-3">
+      <button
+        type="button"
+        onClick={() => setCollapsed((v) => !v)}
+        className="flex min-h-10 w-full select-none items-center gap-2.5 text-left"
+      >
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/12 px-3 py-1.5 text-xs font-bold uppercase tracking-wide text-indigo-700 dark:bg-indigo-400/15 dark:text-indigo-300">
+          {pos.pos}
+          <span className="rounded-full bg-indigo-500/15 px-1.5 text-[10px]">
+            {pos.senses.length}
+          </span>
+        </span>
+        <div className="h-px flex-1 bg-slate-900/8 dark:bg-white/10" />
+        <span className="flex h-7 w-7 items-center justify-center rounded-full text-slate-400">
+          {collapsed ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
+        </span>
+      </button>
+
+      {!collapsed && (
+        <>
+          {pos.headLine && (
+            <p className="text-xs italic text-slate-500 dark:text-slate-400">{pos.headLine}</p>
+          )}
+
+          <ol className="space-y-3">
+            {visible.map((sense, sIdx) => (
+              <li key={sIdx} className="space-y-1.5">
+                <div className="flex items-start gap-2.5">
+                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-500/12 text-[11px] font-bold text-indigo-700 dark:bg-indigo-400/18 dark:text-indigo-300">
+                    {sIdx + 1}
+                  </span>
+                  <div className="flex-1 leading-relaxed text-slate-800 dark:text-slate-100">
+                    {sense.definition}
+                  </div>
+                </div>
+
+                {sense.subSenses.length > 0 && (
+                  <ul className="ml-8 list-disc space-y-1 text-sm text-slate-600 dark:text-slate-300">
+                    {sense.subSenses.map((sub, subIdx) => (
+                      <li key={subIdx}>{sub}</li>
+                    ))}
+                  </ul>
+                )}
+
+                {sense.examples.length > 0 && (
+                  <ul className="ml-7 space-y-1 border-l-2 border-indigo-400/40 pl-3 text-sm italic text-slate-600 dark:border-indigo-400/30 dark:text-slate-400">
+                    {sense.examples.map((ex, eIdx) => (
+                      <li key={eIdx}>{ex}</li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ol>
+
+          {pos.senses.length > 6 && (
+            <button
+              type="button"
+              onClick={() => setShowAll((v) => !v)}
+              className="ios-glass-pill inline-flex min-h-10 select-none items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold text-indigo-700 transition active:scale-95 dark:text-indigo-300"
+            >
+              {showAll ? (
+                <>
+                  Thu gọn <ChevronUp className="h-3.5 w-3.5" />
+                </>
+              ) : (
+                <>
+                  Xem thêm {pos.senses.length - 6} nghĩa <ChevronDown className="h-3.5 w-3.5" />
+                </>
+              )}
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  );
+};
+
 export const WiktionaryCard: React.FC<WiktionaryCardProps> = ({
   entry,
   loading,
@@ -31,7 +117,7 @@ export const WiktionaryCard: React.FC<WiktionaryCardProps> = ({
 }) => {
   return (
     <section className="ios-glass overflow-hidden rounded-3xl">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-900/6 bg-gradient-to-r from-indigo-500/10 via-white/30 to-transparent px-4 py-3.5 dark:border-white/10 dark:from-indigo-500/14 dark:via-white/3 sm:px-5">
+      <div className="flex select-none flex-wrap items-center justify-between gap-2 border-b border-slate-900/6 bg-gradient-to-r from-indigo-500/10 via-white/30 to-transparent px-4 py-3.5 dark:border-white/10 dark:from-indigo-500/14 dark:via-white/3 sm:px-5">
         <div className="flex items-center gap-2.5">
           <div className="flex h-8 w-8 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-sm">
             <Globe className="h-4 w-4" />
@@ -63,7 +149,7 @@ export const WiktionaryCard: React.FC<WiktionaryCardProps> = ({
               onClick={() => onFetch(true)}
               disabled={loading}
               title="Tải lại từ Wiktionary"
-              className="ios-glass-pill rounded-full p-1.5 text-slate-500 transition hover:text-slate-800 disabled:opacity-40 dark:text-slate-300 dark:hover:text-white"
+              className="ios-glass-pill flex h-9 w-9 items-center justify-center rounded-full text-slate-500 transition hover:text-slate-800 active:scale-95 disabled:opacity-40 dark:text-slate-300 dark:hover:text-white"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             </button>
@@ -86,7 +172,7 @@ export const WiktionaryCard: React.FC<WiktionaryCardProps> = ({
             <button
               type="button"
               onClick={() => onFetch(false)}
-              className="ios-tint-btn inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold text-white transition active:scale-95"
+              className="ios-tint-btn inline-flex min-h-11 items-center gap-2 rounded-full px-5 py-2 text-xs font-semibold text-white transition active:scale-95"
             >
               <Globe className="h-3.5 w-3.5" />
               Tra cứu "{queryWord}" trên Wiktionary tiếng Việt
@@ -101,7 +187,7 @@ export const WiktionaryCard: React.FC<WiktionaryCardProps> = ({
             <button
               type="button"
               onClick={() => onFetch(true)}
-              className="ios-glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300"
+              className="ios-glass-pill inline-flex min-h-10 items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold text-rose-700 active:scale-95 dark:text-rose-300"
             >
               <RefreshCw className="h-3 w-3" /> Thử lại
             </button>
@@ -123,11 +209,11 @@ export const WiktionaryCard: React.FC<WiktionaryCardProps> = ({
         ) : (
           <div className="space-y-5">
             {(entry.ipa.length > 0 || entry.audio.length > 0) && (
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 select-none">
                 {entry.ipa.map((phonetic) => (
                   <span
                     key={phonetic}
-                    className="ios-glass-pill rounded-full px-3 py-1 font-mono text-xs text-slate-700 dark:text-slate-200"
+                    className="ios-glass-pill rounded-full px-3.5 py-1.5 font-mono text-xs text-slate-700 dark:text-slate-200"
                   >
                     {phonetic}
                   </span>
@@ -144,7 +230,7 @@ export const WiktionaryCard: React.FC<WiktionaryCardProps> = ({
                         speakWord(entry.word);
                       }
                     }}
-                    className="ios-glass-pill inline-flex items-center gap-1.5 rounded-full border-indigo-400/40 bg-indigo-500/12 px-3.5 py-1 text-xs font-semibold text-indigo-700 transition hover:scale-[1.02] active:scale-95 dark:text-indigo-300"
+                    className="ios-glass-pill inline-flex min-h-10 items-center gap-1.5 rounded-full border-indigo-400/40 bg-indigo-500/12 px-3.5 py-1.5 text-xs font-semibold text-indigo-700 transition active:scale-95 dark:text-indigo-300"
                   >
                     <Volume2 className="h-3.5 w-3.5" />
                     {a.label}
@@ -165,51 +251,7 @@ export const WiktionaryCard: React.FC<WiktionaryCardProps> = ({
             )}
 
             {entry.posSections.map((pos, pIdx) => (
-              <div key={`${pos.pos}-${pIdx}`} className="space-y-3">
-                <div className="flex items-center gap-2.5">
-                  <span className="inline-flex items-center rounded-full bg-indigo-500/12 px-3 py-1 text-xs font-bold uppercase tracking-wide text-indigo-700 dark:bg-indigo-400/15 dark:text-indigo-300">
-                    {pos.pos}
-                  </span>
-                  <div className="h-px flex-1 bg-slate-900/8 dark:bg-white/10" />
-                </div>
-
-                {pos.headLine && (
-                  <p className="text-xs italic text-slate-500 dark:text-slate-400">
-                    {pos.headLine}
-                  </p>
-                )}
-
-                <ol className="space-y-3">
-                  {pos.senses.map((sense, sIdx) => (
-                    <li key={sIdx} className="space-y-1.5">
-                      <div className="flex items-start gap-2.5">
-                        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-500/12 text-[11px] font-bold text-indigo-700 dark:bg-indigo-400/18 dark:text-indigo-300">
-                          {sIdx + 1}
-                        </span>
-                        <div className="flex-1 leading-relaxed text-slate-800 dark:text-slate-100">
-                          {sense.definition}
-                        </div>
-                      </div>
-
-                      {sense.subSenses.length > 0 && (
-                        <ul className="ml-8 list-disc space-y-1 text-sm text-slate-600 dark:text-slate-300">
-                          {sense.subSenses.map((sub, subIdx) => (
-                            <li key={subIdx}>{sub}</li>
-                          ))}
-                        </ul>
-                      )}
-
-                      {sense.examples.length > 0 && (
-                        <ul className="ml-7 space-y-1 border-l-2 border-indigo-400/40 pl-3 text-sm italic text-slate-600 dark:border-indigo-400/30 dark:text-slate-400">
-                          {sense.examples.map((ex, eIdx) => (
-                            <li key={eIdx}>{ex}</li>
-                          ))}
-                        </ul>
-                      )}
-                    </li>
-                  ))}
-                </ol>
-              </div>
+              <WiktionaryPosBlock key={`${pos.pos}-${pIdx}`} pos={pos} />
             ))}
 
             {(entry.synonyms.length > 0 ||
@@ -218,16 +260,16 @@ export const WiktionaryCard: React.FC<WiktionaryCardProps> = ({
               <div className="ios-glass-subtle space-y-3.5 rounded-2xl p-4">
                 {entry.synonyms.length > 0 && (
                   <div>
-                    <div className="mb-1.5 text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                    <div className="mb-2 text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
                       Từ đồng nghĩa
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-2">
                       {entry.synonyms.map((w) => (
                         <button
                           key={w}
                           type="button"
                           onClick={() => onWordClick(w)}
-                          className="ios-glass-pill rounded-full px-3 py-1 text-xs font-medium text-emerald-700 transition hover:scale-[1.03] active:scale-95 dark:text-emerald-300"
+                          className="ios-glass-pill min-h-9 select-none rounded-full px-3.5 py-1.5 text-xs font-medium text-emerald-700 transition active:scale-95 dark:text-emerald-300"
                         >
                           {w}
                         </button>
@@ -238,16 +280,16 @@ export const WiktionaryCard: React.FC<WiktionaryCardProps> = ({
 
                 {entry.antonyms.length > 0 && (
                   <div>
-                    <div className="mb-1.5 text-xs font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">
+                    <div className="mb-2 text-xs font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">
                       Từ trái nghĩa
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-2">
                       {entry.antonyms.map((w) => (
                         <button
                           key={w}
                           type="button"
                           onClick={() => onWordClick(w)}
-                          className="ios-glass-pill rounded-full px-3 py-1 text-xs font-medium text-rose-700 transition hover:scale-[1.03] active:scale-95 dark:text-rose-300"
+                          className="ios-glass-pill min-h-9 select-none rounded-full px-3.5 py-1.5 text-xs font-medium text-rose-700 transition active:scale-95 dark:text-rose-300"
                         >
                           {w}
                         </button>
@@ -258,16 +300,16 @@ export const WiktionaryCard: React.FC<WiktionaryCardProps> = ({
 
                 {entry.derivedTerms.length > 0 && (
                   <div>
-                    <div className="mb-1.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <div className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       Từ dẫn xuất
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-2">
                       {entry.derivedTerms.map((w) => (
                         <button
                           key={w}
                           type="button"
                           onClick={() => onWordClick(w)}
-                          className="ios-glass-pill rounded-full px-3 py-1 text-xs font-medium text-indigo-700 transition hover:scale-[1.03] active:scale-95 dark:text-indigo-300"
+                          className="ios-glass-pill min-h-9 select-none rounded-full px-3.5 py-1.5 text-xs font-medium text-indigo-700 transition active:scale-95 dark:text-indigo-300"
                         >
                           {w}
                         </button>
@@ -284,7 +326,7 @@ export const WiktionaryCard: React.FC<WiktionaryCardProps> = ({
                 href={entry.pageUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+                className="inline-flex min-h-9 items-center gap-1 font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
               >
                 Mở trên vi.wiktionary.org <ExternalLink className="h-3 w-3" />
               </a>

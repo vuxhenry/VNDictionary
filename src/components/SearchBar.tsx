@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Globe, HardDrive, Search, X } from 'lucide-react';
 import type { SearchSuggestion } from '../types/dictionary';
+import { hideKeyboard } from '../services/capacitorService';
 
 interface SearchBarProps {
   query: string;
@@ -27,15 +28,25 @@ export const SearchBar: React.FC<SearchBarProps> = ({
     setActiveIndex(-1);
   }, [suggestions]);
 
+  // Use pointerdown so tapping empty space on iOS Safari reliably dismisses the dropdown
   useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
+    const handlePointerOutside = (e: PointerEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setIsOpen(false);
       }
     };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('pointerdown', handlePointerOutside, { passive: true });
+    return () => document.removeEventListener('pointerdown', handlePointerOutside);
   }, []);
+
+  const commitWord = (word: string) => {
+    const cleaned = word.trim();
+    if (!cleaned) return;
+    setIsOpen(false);
+    inputRef?.current?.blur();
+    void hideKeyboard();
+    onSelectWord(cleaned);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -43,9 +54,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
       activeIndex >= 0 && suggestions[activeIndex]
         ? suggestions[activeIndex].word
         : query.trim();
-    if (!target) return;
-    setIsOpen(false);
-    onSelectWord(target);
+    commitWord(target);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -71,6 +80,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
         <input
           ref={inputRef}
           type="search"
+          enterKeyHint="search"
           value={query}
           onChange={(e) => {
             onQueryChange(e.target.value);
@@ -80,16 +90,16 @@ export const SearchBar: React.FC<SearchBarProps> = ({
             if (query.trim().length > 0) setIsOpen(true);
           }}
           onKeyDown={handleKeyDown}
-          placeholder="Tra từ tiếng Anh... (vd: apple, remembered)"
+          placeholder="Tra từ tiếng Anh... (vd: apple)"
           autoComplete="off"
           autoCorrect="off"
           autoCapitalize="none"
           spellCheck={false}
           aria-label="Tra từ tiếng Anh"
-          className="ios-glass-input w-full rounded-full py-2.5 pl-10 pr-28 text-sm text-slate-900 placeholder-slate-500/80 transition duration-200 focus:outline-none dark:text-slate-100 dark:placeholder-slate-400/80"
+          className="ios-glass-input w-full rounded-full py-2.5 pl-10 pr-28 text-base text-slate-900 placeholder-slate-500/80 transition duration-200 focus:outline-none sm:text-sm dark:text-slate-100 dark:placeholder-slate-400/80"
         />
 
-        <div className="absolute right-1.5 flex items-center gap-1">
+        <div className="absolute right-1.5 flex items-center gap-0.5 select-none">
           {query && (
             <button
               type="button"
@@ -99,14 +109,14 @@ export const SearchBar: React.FC<SearchBarProps> = ({
                 inputRef?.current?.focus();
               }}
               aria-label="Xóa từ khóa"
-              className="rounded-full p-1.5 text-slate-400 transition hover:bg-slate-900/5 hover:text-slate-700 dark:hover:bg-white/10 dark:hover:text-slate-200"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-900/5 hover:text-slate-700 active:scale-90 dark:hover:bg-white/10 dark:hover:text-slate-200"
             >
               <X className="h-4 w-4" />
             </button>
           )}
           <button
             type="submit"
-            className="ios-tint-btn rounded-full px-3.5 py-1.5 text-xs font-semibold text-white transition active:scale-95"
+            className="ios-tint-btn min-h-9 rounded-full px-3.5 py-1.5 text-xs font-semibold text-white transition active:scale-95"
           >
             Tra từ
           </button>
@@ -114,9 +124,9 @@ export const SearchBar: React.FC<SearchBarProps> = ({
       </form>
 
       {showDropdown && (
-        <div className="ios-glass-strong absolute left-0 right-0 top-full z-50 mt-2.5 max-h-80 overflow-y-auto rounded-3xl p-1.5">
+        <div className="ios-glass-strong absolute left-0 right-0 top-full z-50 mt-2.5 max-h-[55dvh] overflow-y-auto overscroll-contain rounded-3xl p-1.5">
           {suggestions.length === 0 && isSearching ? (
-            <div className="px-3 py-3 text-center text-xs text-slate-500 dark:text-slate-400">
+            <div className="px-3 py-3.5 text-center text-xs text-slate-500 dark:text-slate-400">
               Đang tìm kiếm...
             </div>
           ) : (
@@ -127,19 +137,15 @@ export const SearchBar: React.FC<SearchBarProps> = ({
                   <li key={`${item.source}-${item.word}`}>
                     <button
                       type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        setIsOpen(false);
-                        onSelectWord(item.word);
-                      }}
-                      className={`flex w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-left text-sm transition ${
+                      onClick={() => commitWord(item.word)}
+                      className={`flex min-h-11 w-full select-none items-center justify-between rounded-2xl px-3.5 py-2.5 text-left text-sm transition active:scale-[0.99] ${
                         isActive
                           ? 'bg-blue-500/15 text-blue-700 dark:bg-blue-400/20 dark:text-blue-200'
-                          : 'text-slate-800 hover:bg-white/60 dark:text-slate-100 dark:hover:bg-white/10'
+                          : 'text-slate-800 hover:bg-white/60 active:bg-blue-500/10 dark:text-slate-100 dark:hover:bg-white/10'
                       }`}
                     >
-                      <span className="flex items-center gap-2 font-medium">
-                        <Search className="h-3.5 w-3.5 text-slate-400" />
+                      <span className="flex items-center gap-2.5 font-medium">
+                        <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                         <span>{item.word}</span>
                         {item.exact && (
                           <span className="rounded-full bg-blue-500/15 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:bg-blue-400/20 dark:text-blue-300">
@@ -148,7 +154,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
                         )}
                       </span>
                       <span
-                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
                           item.source === 'tudien'
                             ? 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300'
                             : 'bg-indigo-500/12 text-indigo-700 dark:bg-indigo-400/15 dark:text-indigo-300'

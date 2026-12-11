@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowUp,
   ArrowUpCircle,
   Bookmark,
   BookmarkCheck,
@@ -42,8 +43,10 @@ import {
 import {
   registerAndroidBackHandler,
   shareWordDefinition,
+  subscribeKeyboardVisibility,
   syncStatusBarTheme,
   triggerHapticLight,
+  triggerHapticMedium,
 } from './services/capacitorService';
 import {
   checkAllGitHubUpdates,
@@ -65,6 +68,12 @@ import { UpdateModal } from './components/UpdateModal';
 
 type AppTab = 'search' | 'saved' | 'history' | 'settings';
 
+interface ToastState {
+  message: string;
+  undoLabel?: string;
+  onUndo?: () => void;
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('search');
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
@@ -74,6 +83,10 @@ export default function App() {
   const [meta, setMeta] = useState<DictMeta | null>(null);
   const [wotdWord, setWotdWord] = useState<string>('serendipity');
   const [wotdEntry, setWotdEntry] = useState<TudienEntry | null>(null);
+
+  // Mobile UX states: keyboard visibility & scroll-to-top
+  const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
+  const [showBackToTop, setShowBackToTop] = useState(false);
 
   // GitHub Update state
   const [updateReport, setUpdateReport] = useState<FullUpdateReport | null>(() =>
@@ -105,23 +118,43 @@ export default function App() {
   const [wiktError, setWiktError] = useState<string | null>(null);
   const [wiktRequested, setWiktRequested] = useState(false);
 
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const wiktAbortRef = useRef<AbortController | null>(null);
+  const edgeSwipeRef = useRef<{ x: number; y: number } | null>(null);
 
-  const notify = useCallback((message: string) => {
-    setToast(message);
+  const notify = useCallback((message: string, undo?: { label: string; onUndo: () => void }) => {
+    setToast({
+      message,
+      undoLabel: undo?.label,
+      onUndo: undo?.onUndo,
+    });
   }, []);
 
   useEffect(() => {
     if (!toast) return;
-    const id = window.setTimeout(() => setToast(null), 2400);
+    const duration = toast.onUndo ? 4200 : 2400;
+    const id = window.setTimeout(() => setToast(null), duration);
     return () => window.clearTimeout(id);
   }, [toast]);
 
   // Confirm OTA bundle booted cleanly on native Android/iOS
   useEffect(() => {
     void notifyOtaAppReady();
+  }, []);
+
+  // Hide floating bottom dock while mobile soft keyboard is open
+  useEffect(() => {
+    return subscribeKeyboardVisibility(setIsKeyboardOpen);
+  }, []);
+
+  // Show floating Back-to-Top button when scrolled down
+  useEffect(() => {
+    const onScroll = () => {
+      setShowBackToTop(window.scrollY > 420);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
   // Apply Dark / Light / System theme + Capacitor StatusBar sync
@@ -184,7 +217,7 @@ export default function App() {
         }
         if (options?.showToast) {
           if (hasPendingUpdate(report)) {
-            notify('Phát hiện bản cập nhật mới trên máy chủ!');
+            notify('Phát hiện bản cập nhật mới!');
           } else if (report.app.status === 'error' || report.dictionary.status === 'error') {
             notify('Không thể kết nối máy chủ để kiểm tra cập nhật');
           } else {
@@ -403,7 +436,35 @@ export default function App() {
       setQuery(next[next.length - 1] || '');
       return next;
     });
+    void triggerHapticLight();
   }, []);
+
+  // Native-feeling iOS left-edge swipe right to go back through word stack
+  const handleRootTouchStart = (e: React.TouchEvent) => {
+    const t = e.touches[0];
+    if (!t || activeTab !== 'search' || wordStack.length === 0) {
+      edgeSwipeRef.current = null;
+      return;
+    }
+    if (t.clientX <= 28) {
+      edgeSwipeRef.current = { x: t.clientX, y: t.clientY };
+    } else {
+      edgeSwipeRef.current = null;
+    }
+  };
+
+  const handleRootTouchEnd = (e: React.TouchEvent) => {
+    const start = edgeSwipeRef.current;
+    edgeSwipeRef.current = null;
+    if (!start) return;
+    const t = e.changedTouches[0];
+    if (!t) return;
+    const dx = t.clientX - start.x;
+    const dy = Math.abs(t.clientY - start.y);
+    if (dx > 72 && dy < 54) {
+      handleGoBack();
+    }
+  };
 
   const isBookmarked = useMemo(() => {
     if (!currentWord) return false;
@@ -426,9 +487,16 @@ export default function App() {
     if (!currentWord) return;
     void triggerHapticLight();
     setBookmarks((prev) => {
-      const exists = prev.some((b) => b.word.toLowerCase() === currentWord.toLowerCase());
-      if (exists) {
-        notify(`Đã bỏ lưu "${currentWord}"`);
+      const existing = prev.find((b) => b.word.toLowerCase() === currentWord.toLowerCase());
+      if (existing) {
+        notify(`Đã bỏ lưu "${existing.word}"`, {
+          label: 'Hoàn tác',
+          onUndo: () =>
+            setBookmarks((curr) => [
+              existing,
+              ...curr.filter((b) => b.word.toLowerCase() !== existing.word.toLowerCase()),
+            ]),
+        });
         return prev.filter((b) => b.word.toLowerCase() !== currentWord.toLowerCase());
       }
       const nextItem: SavedWord = {
@@ -443,10 +511,65 @@ export default function App() {
     });
   }, [currentWord, tudienEntry, primaryIpa, primaryShortMeaning, notify]);
 
+  const handleRemoveBookmark = useCallback(
+    (word: string) => {
+      void triggerHapticMedium();
+      setBookmarks((prev) => {
+        const removed = prev.find((b) => b.word.toLowerCase() === word.toLowerCase());
+        if (removed) {
+          notify(`Đã xóa "${removed.word}"`, {
+            label: 'Hoàn tác',
+            onUndo: () =>
+              setBookmarks((curr) => [
+                removed,
+                ...curr.filter((b) => b.word.toLowerCase() !== removed.word.toLowerCase()),
+              ]),
+          });
+        }
+        return prev.filter((b) => b.word.toLowerCase() !== word.toLowerCase());
+      });
+    },
+    [notify]
+  );
+
+  const handleRemoveHistoryItem = useCallback(
+    (word: string) => {
+      void triggerHapticLight();
+      setHistory((prev) => {
+        const removed = prev.find((h) => h.word.toLowerCase() === word.toLowerCase());
+        if (removed) {
+          notify(`Đã xóa "${removed.word}" khỏi lịch sử`, {
+            label: 'Hoàn tác',
+            onUndo: () =>
+              setHistory((curr) => [
+                removed,
+                ...curr.filter((h) => h.word.toLowerCase() !== removed.word.toLowerCase()),
+              ]),
+          });
+        }
+        return prev.filter((h) => h.word.toLowerCase() !== word.toLowerCase());
+      });
+    },
+    [notify]
+  );
+
+  const handleClearHistory = useCallback(() => {
+    void triggerHapticMedium();
+    setHistory((prev) => {
+      const snapshot = prev;
+      notify('Đã xóa toàn bộ lịch sử', {
+        label: 'Hoàn tác',
+        onUndo: () => setHistory(snapshot),
+      });
+      return [];
+    });
+  }, [notify]);
+
   const handleCopyWord = useCallback(async () => {
     if (!currentWord) return;
-    const text = `${currentWord}${primaryIpa ? ` ${primaryIpa}` : ''}${primaryShortMeaning ? ` — ${primaryShortMeaning}` : ''
-      }`;
+    const text = `${currentWord}${primaryIpa ? ` ${primaryIpa}` : ''}${
+      primaryShortMeaning ? ` — ${primaryShortMeaning}` : ''
+    }`;
     try {
       await navigator.clipboard.writeText(text);
       notify('Đã sao chép nghĩa từ');
@@ -467,8 +590,8 @@ export default function App() {
     settings.fontSize === 'sm'
       ? 'font-scale-sm'
       : settings.fontSize === 'lg'
-        ? 'font-scale-lg'
-        : 'font-scale-md';
+      ? 'font-scale-lg'
+      : 'font-scale-md';
 
   const updateAvailable = hasPendingUpdate(updateReport);
   const currentUpdateSig = getUpdateSignature(updateReport);
@@ -482,14 +605,18 @@ export default function App() {
     badge?: number;
     dot?: boolean;
   }> = [
-      { id: 'search', label: 'Tra từ', Icon: Search },
-      { id: 'saved', label: 'Đã lưu', Icon: Bookmark, badge: bookmarks.length || undefined },
-      { id: 'history', label: 'Lịch sử', Icon: Clock },
-      { id: 'settings', label: 'Cài đặt', Icon: Settings, dot: updateAvailable },
-    ];
+    { id: 'search', label: 'Tra từ', Icon: Search },
+    { id: 'saved', label: 'Đã lưu', Icon: Bookmark, badge: bookmarks.length || undefined },
+    { id: 'history', label: 'Lịch sử', Icon: Clock },
+    { id: 'settings', label: 'Cài đặt', Icon: Settings, dot: updateAvailable },
+  ];
 
   return (
-    <div className="relative min-h-dvh text-slate-900 dark:text-slate-100">
+    <div
+      onTouchStart={handleRootTouchStart}
+      onTouchEnd={handleRootTouchEnd}
+      className="relative min-h-dvh text-slate-900 dark:text-slate-100"
+    >
       {/* iOS Ambient Mesh Gradient Backdrop */}
       <div className="ios-ambient-bg" aria-hidden="true" />
 
@@ -503,7 +630,7 @@ export default function App() {
               setWordStack([]);
               setQuery('');
             }}
-            className="flex shrink-0 items-center gap-2 rounded-2xl transition hover:opacity-85 active:scale-95"
+            className="flex min-h-10 shrink-0 select-none items-center gap-2 rounded-2xl transition hover:opacity-85 active:scale-95"
             title="Trang chủ Từ Điển Anh - Việt"
           >
             <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-500 via-blue-600 to-indigo-600 text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.5)]">
@@ -514,7 +641,7 @@ export default function App() {
                 VnDictionary
               </div>
               <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                Anh - Việt
+                Anh - Việt • Liquid Glass
               </div>
             </div>
           </button>
@@ -537,7 +664,7 @@ export default function App() {
         {/* Desktop Floating Frosted Sidebar */}
         <aside className="hidden w-60 shrink-0 lg:block">
           <div className="sticky top-22 space-y-4">
-            <nav className="ios-glass space-y-1 rounded-3xl p-2">
+            <nav className="ios-glass select-none space-y-1 rounded-3xl p-2">
               {navItems.map(({ id, label, Icon, badge, dot }) => {
                 const active = activeTab === id;
                 return (
@@ -545,10 +672,11 @@ export default function App() {
                     key={id}
                     type="button"
                     onClick={() => setActiveTab(id)}
-                    className={`flex w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-sm font-semibold transition ${active
-                      ? 'ios-tint-btn text-white'
-                      : 'text-slate-700 hover:bg-white/55 dark:text-slate-200 dark:hover:bg-white/10'
-                      }`}
+                    className={`flex min-h-11 w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-sm font-semibold transition ${
+                      active
+                        ? 'ios-tint-btn text-white'
+                        : 'text-slate-700 hover:bg-white/55 dark:text-slate-200 dark:hover:bg-white/10'
+                    }`}
                   >
                     <span className="flex items-center gap-2.5">
                       <Icon className="h-4 w-4" />
@@ -556,10 +684,11 @@ export default function App() {
                     </span>
                     {badge !== undefined ? (
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${active
-                          ? 'bg-white/25 text-white'
-                          : 'bg-slate-900/8 text-slate-600 dark:bg-white/12 dark:text-slate-300'
-                          }`}
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                          active
+                            ? 'bg-white/25 text-white'
+                            : 'bg-slate-900/8 text-slate-600 dark:bg-white/12 dark:text-slate-300'
+                        }`}
                       >
                         {badge}
                       </span>
@@ -582,11 +711,12 @@ export default function App() {
                       key={item.word}
                       type="button"
                       onClick={() => handleSelectWord(item.word)}
-                      className={`block w-full truncate rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition ${currentWord?.toLowerCase() === item.word.toLowerCase() &&
+                      className={`block w-full truncate rounded-xl px-2.5 py-2 text-left text-xs font-medium transition ${
+                        currentWord?.toLowerCase() === item.word.toLowerCase() &&
                         activeTab === 'search'
-                        ? 'bg-blue-500/15 text-blue-700 dark:bg-blue-400/20 dark:text-blue-200'
-                        : 'text-slate-700 hover:bg-white/55 dark:text-slate-300 dark:hover:bg-white/10'
-                        }`}
+                          ? 'bg-blue-500/15 text-blue-700 dark:bg-blue-400/20 dark:text-blue-200'
+                          : 'text-slate-700 hover:bg-white/55 dark:text-slate-300 dark:hover:bg-white/10'
+                      }`}
                     >
                       {item.word}
                     </button>
@@ -601,14 +731,14 @@ export default function App() {
         <main className={`min-w-0 flex-1 ${fontClass}`}>
           {/* Dismissible iOS Frosted Update Banner */}
           {showUpdateBanner && updateReport && (
-            <div className="ios-glass mb-4 flex flex-wrap items-center justify-between gap-3 rounded-3xl border-blue-400/45 bg-blue-500/10 px-4 py-3">
+            <div className="ios-glass mb-4 flex select-none flex-wrap items-center justify-between gap-3 rounded-3xl border-blue-400/45 bg-blue-500/10 px-4 py-3">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-2xl bg-blue-500/20 text-blue-700 dark:text-blue-300">
                   <ArrowUpCircle className="h-4.5 w-4.5" />
                 </div>
                 <div className="text-xs">
                   <div className="font-bold text-slate-900 dark:text-white">
-                    Có bản cập nhật mới trên máy chủ
+                    Có bản cập nhật mới
                   </div>
                   <div className="text-slate-600 dark:text-slate-300">
                     {updateReport.app.status === 'update-available'
@@ -622,7 +752,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setUpdateModalOpen(true)}
-                  className="ios-tint-btn rounded-full px-3.5 py-1.5 text-xs font-semibold text-white transition active:scale-95"
+                  className="ios-tint-btn min-h-9 rounded-full px-3.5 py-1.5 text-xs font-semibold text-white transition active:scale-95"
                 >
                   Cập nhật
                 </button>
@@ -633,7 +763,7 @@ export default function App() {
                     setBannerDismissedSig(currentUpdateSig);
                   }}
                   aria-label="Ẩn thông báo"
-                  className="rounded-full p-1.5 text-slate-500 transition hover:bg-slate-900/8 dark:text-slate-300 dark:hover:bg-white/10"
+                  className="flex h-9 w-9 items-center justify-center rounded-full text-slate-500 transition hover:bg-slate-900/8 dark:text-slate-300 dark:hover:bg-white/10"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -661,9 +791,9 @@ export default function App() {
                       type="button"
                       onClick={handleGoBack}
                       aria-label="Quay lại"
-                      className="ios-glass-pill mt-1 rounded-full p-2 text-slate-700 transition hover:scale-105 active:scale-95 dark:text-slate-200"
+                      className="ios-glass-pill flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-700 transition active:scale-90 dark:text-slate-200"
                     >
-                      <ArrowLeft className="h-4 w-4" />
+                      <ArrowLeft className="h-4.5 w-4.5" />
                     </button>
                     <div>
                       <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
@@ -677,13 +807,13 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Action Buttons */}
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  {/* Action Buttons (44px HIG touch targets) */}
+                  <div className="flex select-none flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => speakWord(currentWord, settings.preferredAccent)}
                       title="Phát âm"
-                      className="ios-tint-btn inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold text-white transition active:scale-95"
+                      className="ios-tint-btn inline-flex min-h-11 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold text-white transition active:scale-95"
                     >
                       <Volume2 className="h-4 w-4" />
                       {settings.preferredAccent === 'en-GB' ? 'UK' : 'US'}
@@ -698,7 +828,7 @@ export default function App() {
                         )
                       }
                       title="Phát âm giọng còn lại"
-                      className="ios-glass-pill rounded-full px-3 py-2 text-xs font-semibold text-slate-700 transition hover:scale-105 active:scale-95 dark:text-slate-200"
+                      className="ios-glass-pill flex h-11 min-w-11 items-center justify-center rounded-full px-3 text-xs font-semibold text-slate-700 transition active:scale-95 dark:text-slate-200"
                     >
                       {settings.preferredAccent === 'en-GB' ? 'US' : 'UK'}
                     </button>
@@ -707,15 +837,16 @@ export default function App() {
                       type="button"
                       onClick={handleToggleBookmark}
                       title={isBookmarked ? 'Bỏ lưu' : 'Lưu vào sổ tay'}
-                      className={`ios-glass-pill rounded-full p-2 transition hover:scale-105 active:scale-95 ${isBookmarked
-                        ? 'border-amber-400/50 bg-amber-400/20 text-amber-600 dark:text-amber-300'
-                        : 'text-slate-700 dark:text-slate-200'
-                        }`}
+                      className={`ios-glass-pill flex h-11 w-11 items-center justify-center rounded-full transition active:scale-90 ${
+                        isBookmarked
+                          ? 'border-amber-400/50 bg-amber-400/20 text-amber-600 dark:text-amber-300'
+                          : 'text-slate-700 dark:text-slate-200'
+                      }`}
                     >
                       {isBookmarked ? (
-                        <BookmarkCheck className="h-4 w-4" />
+                        <BookmarkCheck className="h-4.5 w-4.5" />
                       ) : (
-                        <Bookmark className="h-4 w-4" />
+                        <Bookmark className="h-4.5 w-4.5" />
                       )}
                     </button>
 
@@ -723,7 +854,7 @@ export default function App() {
                       type="button"
                       onClick={handleCopyWord}
                       title="Sao chép"
-                      className="ios-glass-pill rounded-full p-2 text-slate-700 transition hover:scale-105 active:scale-95 dark:text-slate-200"
+                      className="ios-glass-pill flex h-11 w-11 items-center justify-center rounded-full text-slate-700 transition active:scale-90 dark:text-slate-200"
                     >
                       <Copy className="h-4 w-4" />
                     </button>
@@ -732,7 +863,7 @@ export default function App() {
                       type="button"
                       onClick={handleShare}
                       title="Chia sẻ"
-                      className="ios-glass-pill rounded-full p-2 text-slate-700 transition hover:scale-105 active:scale-95 dark:text-slate-200"
+                      className="ios-glass-pill flex h-11 w-11 items-center justify-center rounded-full text-slate-700 transition active:scale-90 dark:text-slate-200"
                     >
                       <Share2 className="h-4 w-4" />
                     </button>
@@ -740,7 +871,7 @@ export default function App() {
                 </div>
 
                 {/* iOS Segmented Source Switcher */}
-                <div className="ios-segmented mt-4 flex flex-wrap gap-1 rounded-2xl p-1">
+                <div className="ios-segmented mt-4 flex select-none flex-wrap gap-1 rounded-2xl p-1">
                   {(
                     [
                       { id: 'both', label: 'Cả hai nguồn' },
@@ -761,10 +892,11 @@ export default function App() {
                           void fetchWiktionaryForWord(currentWord, false);
                         }
                       }}
-                      className={`flex-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${sourceFilter === tab.id
-                        ? 'ios-segmented-active text-blue-700 dark:text-blue-300'
-                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                        }`}
+                      className={`min-h-10 flex-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                        sourceFilter === tab.id
+                          ? 'ios-segmented-active text-blue-700 dark:text-blue-300'
+                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                      }`}
                     >
                       {tab.label}
                     </button>
@@ -800,12 +932,7 @@ export default function App() {
             <SavedView
               bookmarks={bookmarks}
               onSelectWord={handleSelectWord}
-              onRemoveBookmark={(w) => {
-                setBookmarks((prev) =>
-                  prev.filter((b) => b.word.toLowerCase() !== w.toLowerCase())
-                );
-                notify(`Đã xóa "${w}" khỏi sổ tay`);
-              }}
+              onRemoveBookmark={handleRemoveBookmark}
               onToggleMastered={(w) => {
                 setBookmarks((prev) =>
                   prev.map((b) =>
@@ -822,15 +949,8 @@ export default function App() {
             <HistoryView
               history={history}
               onSelectWord={handleSelectWord}
-              onRemoveItem={(w) =>
-                setHistory((prev) =>
-                  prev.filter((h) => h.word.toLowerCase() !== w.toLowerCase())
-                )
-              }
-              onClearAll={() => {
-                setHistory([]);
-                notify('Đã xóa toàn bộ lịch sử tra cứu');
-              }}
+              onRemoveItem={handleRemoveHistoryItem}
+              onClearAll={handleClearHistory}
             />
           )}
 
@@ -854,9 +974,28 @@ export default function App() {
         </main>
       </div>
 
-      {/* Modern iOS Floating Liquid Glass Bottom Dock (Mobile) */}
-      <nav className="safe-bottom pointer-events-none fixed bottom-0 left-0 right-0 z-40 px-3 pb-3 lg:hidden">
-        <div className="ios-glass-strong pointer-events-auto mx-auto grid max-w-md grid-cols-4 gap-1 rounded-[28px] p-1.5">
+      {/* Floating Back-to-Top Glass Pill for one-handed mobile browsing */}
+      {showBackToTop && !isKeyboardOpen && (
+        <button
+          type="button"
+          onClick={() => {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            void triggerHapticLight();
+          }}
+          aria-label="Lên đầu trang"
+          className="ios-glass-strong fixed bottom-24 right-4 z-30 flex h-12 w-12 select-none items-center justify-center rounded-full text-blue-600 transition active:scale-90 dark:text-blue-300 lg:bottom-6 lg:right-6"
+        >
+          <ArrowUp className="h-5 w-5" />
+        </button>
+      )}
+
+      {/* Modern iOS Floating Liquid Glass Bottom Dock (hides automatically when keyboard opens) */}
+      <nav
+        className={`safe-bottom pointer-events-none fixed bottom-0 left-0 right-0 z-40 px-3 pb-3 transition-all duration-200 lg:hidden ${
+          isKeyboardOpen ? 'translate-y-24 opacity-0' : 'translate-y-0 opacity-100'
+        }`}
+      >
+        <div className="ios-glass-strong pointer-events-auto mx-auto grid max-w-md select-none grid-cols-4 gap-1 rounded-[28px] p-1.5">
           {navItems.map(({ id, label, Icon, badge, dot }) => {
             const active = activeTab === id;
             return (
@@ -867,10 +1006,11 @@ export default function App() {
                   setActiveTab(id);
                   void triggerHapticLight();
                 }}
-                className={`relative flex flex-col items-center justify-center gap-0.5 rounded-[22px] py-2 text-[11px] font-semibold transition duration-200 active:scale-95 ${active
-                  ? 'ios-segmented-active text-blue-600 dark:text-blue-300'
-                  : 'text-slate-600 dark:text-slate-400'
-                  }`}
+                className={`relative flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-[22px] py-2 text-[11px] font-semibold transition duration-200 active:scale-95 ${
+                  active
+                    ? 'ios-segmented-active text-blue-600 dark:text-blue-300'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
               >
                 <div className="relative">
                   <Icon className="h-5 w-5" />
@@ -890,7 +1030,7 @@ export default function App() {
         </div>
       </nav>
 
-      {/* GitHub Update Sheet / Modal */}
+      {/* Update Sheet / Modal */}
       <UpdateModal
         isOpen={updateModalOpen}
         onClose={() => setUpdateModalOpen(false)}
@@ -901,10 +1041,23 @@ export default function App() {
         }
       />
 
-      {/* Floating Frosted Toast */}
+      {/* Floating Frosted Toast with optional Undo button */}
       {toast && (
-        <div className="ios-glass-strong pointer-events-none fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-full px-4 py-2 text-xs font-semibold text-slate-900 dark:text-white lg:bottom-6">
-          {toast}
+        <div className="ios-glass-strong fixed bottom-24 left-1/2 z-50 flex max-w-[90vw] -translate-x-1/2 select-none items-center gap-3 rounded-full px-4 py-2 text-xs font-semibold text-slate-900 dark:text-white lg:bottom-6">
+          <span className="truncate">{toast.message}</span>
+          {toast.onUndo && toast.undoLabel && (
+            <button
+              type="button"
+              onClick={() => {
+                toast.onUndo?.();
+                setToast(null);
+                void triggerHapticLight();
+              }}
+              className="shrink-0 rounded-full bg-blue-600 px-3 py-1 text-[11px] font-bold text-white transition active:scale-95"
+            >
+              {toast.undoLabel}
+            </button>
+          )}
         </div>
       )}
     </div>
