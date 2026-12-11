@@ -11,7 +11,7 @@ const DICT_DIR = path.resolve(process.cwd(), 'public', 'dict');
 function lookupRealOfflineWord(word: string) {
   const lower = word.toLowerCase();
   const bucket = lower[0] >= 'a' && lower[0] <= 'z' ? lower[0] : '_';
-  const idxGz = fs.readFileSync(path.join(DICT_DIR, 'idx', `${bucket}.json.gz`));
+  const idxGz = fs.readFileSync(path.join(DICT_DIR, 'idx', `${bucket}.vdb`));
   const idx = JSON.parse(new TextDecoder().decode(gunzipSync(new Uint8Array(idxGz)))) as {
     w: string[];
     b: number[];
@@ -20,7 +20,7 @@ function lookupRealOfflineWord(word: string) {
   };
   const i = idx.w.findIndex((item) => item.toLowerCase() === lower);
   if (i === -1) return null;
-  const blkGz = fs.readFileSync(path.join(DICT_DIR, 'blocks', `b${idx.b[i]}.gz`));
+  const blkGz = fs.readFileSync(path.join(DICT_DIR, 'blocks', `b${idx.b[i]}.vdb`));
   const blk = gunzipSync(new Uint8Array(blkGz));
   const html = new TextDecoder().decode(blk.subarray(idx.o[i], idx.o[i] + idx.l[i]));
   return parseTudienHtml(word, idx.w[i], html);

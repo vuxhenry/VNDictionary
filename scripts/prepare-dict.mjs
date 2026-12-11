@@ -4,8 +4,12 @@
  *
  * Output structure in public/dict/:
  *   meta.json           - metadata, word counts, bucket info, featured words
- *   idx/<bucket>.json.gz - compact parallel-array index per first letter (a-z, _)
- *   blocks/b<n>.gz       - ~256KB uncompressed (~35KB gzipped) HTML definition chunks
+ *   idx/<bucket>.vdb    - gzipped compact parallel-array index per first letter (a-z, _)
+ *   blocks/b<n>.vdb     - ~256KB uncompressed (~35KB gzipped) HTML definition chunks
+ *
+ * NOTE: We intentionally use the neutral `.vdb` extension instead of `.gz` because
+ * Android AAPT2 automatically strips `.gz` extensions and decompresses `.gz` files
+ * inside APK assets, which would cause 404 errors in Capacitor Android WebView.
  */
 
 import fs from 'node:fs';
@@ -193,7 +197,7 @@ async function main() {
     if (currentBlockChunks.length === 0) return;
     const blockBuf = Buffer.concat(currentBlockChunks);
     const gz = zlib.gzipSync(blockBuf, { level: 9 });
-    fs.writeFileSync(path.join(BLOCKS_OUT_DIR, `b${blockId}.gz`), gz);
+    fs.writeFileSync(path.join(BLOCKS_OUT_DIR, `b${blockId}.vdb`), gz);
     totalBlocksGzBytes += gz.length;
     blockId++;
     currentBlockChunks = [];
@@ -244,7 +248,7 @@ async function main() {
     }
     const payload = JSON.stringify({ w, b, o, l });
     const gz = zlib.gzipSync(Buffer.from(payload, 'utf8'), { level: 9 });
-    fs.writeFileSync(path.join(IDX_OUT_DIR, `${bucket}.json.gz`), gz);
+    fs.writeFileSync(path.join(IDX_OUT_DIR, `${bucket}.vdb`), gz);
     totalIdxGzBytes += gz.length;
     bucketCounts[bucket] = items.length;
   }

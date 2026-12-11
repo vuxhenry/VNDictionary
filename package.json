@@ -1,7 +1,7 @@
 {
   "name": "vn-dictionary",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Ứng dụng Từ điển Anh - Việt đa nền tảng (Web, Android, iOS) dùng Capacitor với nguồn Wiktionary tiếng Việt và redphx/tudien",
   "type": "module",
   "repository": {
@@ -41,6 +41,7 @@
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",
     "jsdom": "^26.0.0",
+    "sharp": "^0.35.6",
     "tailwindcss": "^4.1.0",
     "typescript": "^5.8.2",
     "vite": "^6.2.0",

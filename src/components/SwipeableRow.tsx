@@ -9,7 +9,7 @@ interface SwipeableRowProps {
 }
 
 const ACTION_WIDTH = 84;
-const FULL_DELETE_THRESHOLD = 150;
+const FULL_DELETE_THRESHOLD = 155;
 
 export const SwipeableRow: React.FC<SwipeableRowProps> = ({
   onDelete,
@@ -23,6 +23,9 @@ export const SwipeableRow: React.FC<SwipeableRowProps> = ({
   const startYRef = useRef(0);
   const initialOffsetRef = useRef(0);
   const axisLockRef = useRef<'none' | 'x' | 'y'>('none');
+
+  const revealedWidth = Math.max(0, -offsetX);
+  const isRevealed = revealedWidth > 2;
 
   const handleTouchStart = (e: React.TouchEvent) => {
     const touch = e.touches[0];
@@ -42,7 +45,7 @@ export const SwipeableRow: React.FC<SwipeableRowProps> = ({
 
     if (axisLockRef.current === 'none') {
       if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-      axisLockRef.current = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'x' : 'y';
+      axisLockRef.current = Math.abs(dx) > Math.abs(dy) * 1.25 ? 'x' : 'y';
     }
 
     if (axisLockRef.current !== 'x') return;
@@ -69,24 +72,29 @@ export const SwipeableRow: React.FC<SwipeableRowProps> = ({
 
   return (
     <div className="relative overflow-hidden">
-      {/* Revealed Delete Action */}
-      <div
-        className="absolute inset-y-0 right-0 flex items-center justify-end bg-gradient-to-l from-rose-600 to-rose-500"
-        style={{ width: Math.max(ACTION_WIDTH, Math.abs(offsetX) + 4) }}
-      >
-        <button
-          type="button"
-          onClick={() => {
-            setOffsetX(0);
-            void triggerHapticMedium();
-            onDelete();
+      {/* Revealed Delete Action: strictly hidden (width 0) at rest so nothing bleeds through glass */}
+      {isRevealed && (
+        <div
+          className="absolute inset-y-0 right-0 flex items-center justify-end overflow-hidden bg-gradient-to-l from-rose-600 to-rose-500"
+          style={{
+            width: revealedWidth,
+            transition: dragging ? 'none' : 'width 220ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
-          className="flex h-full min-w-[84px] select-none flex-col items-center justify-center gap-0.5 px-3 text-xs font-semibold text-white active:opacity-80"
         >
-          <Trash2 className="h-4 w-4" />
-          <span>{deleteLabel}</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => {
+              setOffsetX(0);
+              void triggerHapticMedium();
+              onDelete();
+            }}
+            className="flex h-full min-w-[84px] select-none flex-col items-center justify-center gap-0.5 px-3 text-xs font-semibold text-white active:opacity-80"
+          >
+            <Trash2 className="h-4 w-4 shrink-0" />
+            <span className="whitespace-nowrap">{deleteLabel}</span>
+          </button>
+        </div>
+      )}
 
       {/* Foreground Sliding Row */}
       <div
@@ -94,11 +102,19 @@ export const SwipeableRow: React.FC<SwipeableRowProps> = ({
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
         onTouchCancel={handleTouchEnd}
+        onClickCapture={(e) => {
+          // If row is currently swiped open, tapping it closes the drawer cleanly first
+          if (offsetX < -10) {
+            e.stopPropagation();
+            e.preventDefault();
+            setOffsetX(0);
+          }
+        }}
         style={{
-          transform: `translate3d(${offsetX}px, 0, 0)`,
+          transform: isRevealed ? `translate3d(${offsetX}px, 0, 0)` : undefined,
           transition: dragging ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
-        className="relative bg-white/85 dark:bg-slate-900/90"
+        className={`relative ${isRevealed ? 'bg-white/95 dark:bg-slate-900/95' : 'bg-transparent'}`}
       >
         {children}
       </div>

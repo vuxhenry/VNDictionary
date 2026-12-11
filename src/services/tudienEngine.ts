@@ -48,7 +48,7 @@ class TudienEngine {
     let pending = this.shardCache.get(bucket);
     if (!pending) {
       pending = (async () => {
-        const res = await fetch(`./dict/idx/${bucket}.json.gz`);
+        const res = await fetch(`./dict/idx/${bucket}.vdb`);
         if (!res.ok) {
           return { w: [], b: [], o: [], l: [], lower: [] };
         }
@@ -75,7 +75,7 @@ class TudienEngine {
     let inFlight = this.blockInFlight.get(blockId);
     if (!inFlight) {
       inFlight = (async () => {
-        const res = await fetch(`./dict/blocks/b${blockId}.gz`);
+        const res = await fetch(`./dict/blocks/b${blockId}.vdb`);
         if (!res.ok) {
           throw new Error(`Không thể đọc block từ điển b${blockId}`);
         }
